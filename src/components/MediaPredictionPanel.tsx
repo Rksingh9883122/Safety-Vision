@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -6,10 +6,14 @@ import {
   ExternalLink,
   FileVideo,
   Image as ImageIcon,
+  Pause,
+  Play,
   ScanEye,
   ShieldAlert,
   Trash2,
   Upload,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { getDriveAccessToken, signInWithGoogleAndDrive } from '../firebase';
 import {
@@ -58,6 +62,13 @@ export const MediaPredictionPanel: React.FC<MediaPredictionPanelProps> = ({
   );
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [videoUrl, setVideoUrl] = useState<string | null>(null);
+  const [videoDuration, setVideoDuration] = useState<number>(0);
+  const [videoCurrentTime, setVideoCurrentTime] = useState<number>(0);
+  const [isVideoPlaying, setIsVideoPlaying] = useState<boolean>(false);
+  const [isVideoMuted, setIsVideoMuted] = useState<boolean>(true);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+
   const [latestPredictions, setLatestPredictions] = useState<MediaPredictionItem[]>([]);
   const [latestSummary, setLatestSummary] = useState<string>('');
   const [discardedCount, setDiscardedCount] = useState<number>(0);
@@ -73,10 +84,163 @@ export const MediaPredictionPanel: React.FC<MediaPredictionPanelProps> = ({
   );
   const [isDeleting, setIsDeleting] = useState(false);
 
+  const isSelectedVideo = Boolean(selectedFile?.type.startsWith('video/'));
+
+  // Create and revoke object URL for uploaded video playback
+  useEffect(() => {
+    if (!selectedFile || !selectedFile.type.startsWith('video/')) {
+      setVideoUrl(null);
+      setVideoDuration(0);
+      setVideoCurrentTime(0);
+      setIsVideoPlaying(false);
+      return;
+    }
+
+    const url = URL.createObjectURL(selectedFile);
+    setVideoUrl(url);
+    return () => {
+      URL.revokeObjectURL(url);
+    };
+  }, [selectedFile]);
+
+  // Smooth 60fps currentTime sync while the video is playing
+  useEffect(() => {
+    if (!isSelectedVideo || !isVideoPlaying) return;
+    let rafId = 0;
+    const tick = () => {
+      if (videoRef.current) {
+        setVideoCurrentTime(videoRef.current.currentTime);
+      }
+      rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [isSelectedVideo, isVideoPlaying]);
+
+  // Distinct sorted keyframe timestamps present in the video predictions
+  const keyframeTimestamps = useMemo(() => {
+    if (!isSelectedVideo || latestPredictions.length === 0) return [];
+    const set = new Set<number>();
+    for (const p of latestPredictions) {
+      set.add(Number((p.frameTimestampSec ?? 0).toFixed(2)));
+    }
+    return Array.from(set).sort((a, b) => a - b);
+  }, [isSelectedVideo, latestPredictions]);
+
+  // Compute active bounding boxes at videoCurrentTime with smooth motion interpolation
+  const activeOverlayPredictions = useMemo<MediaPredictionItem[]>(() => {
+    if (latestPredictions.length === 0) return [];
+    if (!isSelectedVideo || keyframeTimestamps.length <= 1) {
+      return latestPredictions;
+    }
+
+    const t = videoCurrentTime;
+    const byTime = new Map<number, MediaPredictionItem[]>();
+    for (const p of latestPredictions) {
+      const ts = Number((p.frameTimestampSec ?? 0).toFixed(2));
+      const list = byTime.get(ts) || [];
+      list.push(p);
+      byTime.set(ts, list);
+    }
+
+    // Before first keyframe or after last keyframe
+    if (t <= keyframeTimestamps[0]) {
+      return byTime.get(keyframeTimestamps[0]) || [];
+    }
+    const lastTs = keyframeTimestamps[keyframeTimestamps.length - 1];
+    if (t >= lastTs) {
+      return byTime.get(lastTs) || [];
+    }
+
+    // Find surrounding keyframes prevTs <= t <= nextTs
+    let prevTs = keyframeTimestamps[0];
+    let nextTs = lastTs;
+    for (let i = 0; i < keyframeTimestamps.length - 1; i++) {
+      if (t >= keyframeTimestamps[i] && t <= keyframeTimestamps[i + 1]) {
+        prevTs = keyframeTimestamps[i];
+        nextTs = keyframeTimestamps[i + 1];
+        break;
+      }
+    }
+
+    const prevList = byTime.get(prevTs) || [];
+    const nextList = byTime.get(nextTs) || [];
+    const span = Math.max(0.001, nextTs - prevTs);
+    const alpha = Math.min(1, Math.max(0, (t - prevTs) / span));
+
+    const trackKey = (item: MediaPredictionItem) =>
+      `${item.subject.trim().toLowerCase()}|${item.ppeType}`;
+
+    const nextMap = new Map<string, MediaPredictionItem>();
+    for (const item of nextList) {
+      nextMap.set(trackKey(item), item);
+    }
+
+    const matchedNextKeys = new Set<string>();
+    const interpolated: MediaPredictionItem[] = [];
+
+    for (const prevItem of prevList) {
+      const key = trackKey(prevItem);
+      const nextItem = nextMap.get(key);
+      if (nextItem) {
+        matchedNextKeys.add(key);
+        interpolated.push({
+          ...prevItem,
+          status: alpha < 0.5 ? prevItem.status : nextItem.status,
+          confidence: Number(
+            (prevItem.confidence + (nextItem.confidence - prevItem.confidence) * alpha).toFixed(2)
+          ),
+          bboxX: prevItem.bboxX + (nextItem.bboxX - prevItem.bboxX) * alpha,
+          bboxY: prevItem.bboxY + (nextItem.bboxY - prevItem.bboxY) * alpha,
+          bboxW: prevItem.bboxW + (nextItem.bboxW - prevItem.bboxW) * alpha,
+          bboxH: prevItem.bboxH + (nextItem.bboxH - prevItem.bboxH) * alpha,
+          frameTimestampSec: Number(t.toFixed(2)),
+        });
+      } else if (alpha < 0.5) {
+        interpolated.push(prevItem);
+      }
+    }
+
+    if (alpha >= 0.5) {
+      for (const nextItem of nextList) {
+        if (!matchedNextKeys.has(trackKey(nextItem))) {
+          interpolated.push(nextItem);
+        }
+      }
+    }
+
+    return interpolated;
+  }, [latestPredictions, isSelectedVideo, keyframeTimestamps, videoCurrentTime]);
+
   const expiredUploads = useMemo(() => {
     const nowMs = Date.now();
     return uploads.filter((u) => new Date(u.expiresAt).getTime() <= nowMs);
   }, [uploads]);
+
+  const handleTogglePlay = () => {
+    const vid = videoRef.current;
+    if (!vid) return;
+    if (vid.paused) {
+      vid.play().catch(() => {});
+    } else {
+      vid.pause();
+    }
+  };
+
+  const handleSeekTo = (sec: number) => {
+    const vid = videoRef.current;
+    if (!vid) return;
+    const clamped = Math.min(Math.max(0, sec), videoDuration || vid.duration || 0);
+    vid.currentTime = clamped;
+    setVideoCurrentTime(clamped);
+  };
+
+  const formatSec = (sec: number) => {
+    const safe = Number.isFinite(sec) && sec >= 0 ? sec : 0;
+    const mins = Math.floor(safe / 60);
+    const rem = (safe % 60).toFixed(1).padStart(4, '0');
+    return `${mins}:${rem}`;
+  };
 
   const handleConnectDrive = async (): Promise<string | null> => {
     setErrorMsg('');
@@ -90,9 +254,14 @@ export const MediaPredictionPanel: React.FC<MediaPredictionPanelProps> = ({
       setErrorMsg('Google Drive permission was not granted.');
       return null;
     } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : 'Unable to connect Google Drive.'
-      );
+      const msg = err instanceof Error ? err.message : '';
+      if (msg.includes('popup-closed-by-user') || msg.includes('access_denied')) {
+        setErrorMsg(
+          'Google Drive authorization was not completed. If you saw "Error 403: access_denied", add this email to Test users or click "Publish App" in Google Cloud Console → Google Auth Platform → Audience.'
+        );
+      } else {
+        setErrorMsg(msg || 'Unable to connect Google Drive.');
+      }
       return null;
     }
   };
@@ -122,13 +291,17 @@ export const MediaPredictionPanel: React.FC<MediaPredictionPanelProps> = ({
     }
 
     setSelectedFile(file);
-    extractFramesForPrediction(file)
-      .then((res) => setPreviewUrl(res.previewDataUrl))
-      .catch(() => setPreviewUrl(null));
+    if (file.type.startsWith('image/')) {
+      extractFramesForPrediction(file)
+        .then((res) => setPreviewUrl(res.previewDataUrl))
+        .catch(() => setPreviewUrl(null));
+    } else {
+      setPreviewUrl(null);
+    }
   };
 
   const handleUploadAndPredict = async () => {
-    if (!selectedFile || !company) return;
+    if (!selectedFile) return;
     setErrorMsg('');
 
     let token = getDriveAccessToken();
@@ -136,6 +309,8 @@ export const MediaPredictionPanel: React.FC<MediaPredictionPanelProps> = ({
       token = await handleConnectDrive();
       if (!token) return;
     }
+
+    const scopeCompanyId = company?.companyId || 'intelsense-admin';
 
     setIsProcessing(true);
     setUploadProgress(0);
@@ -151,7 +326,7 @@ export const MediaPredictionPanel: React.FC<MediaPredictionPanelProps> = ({
       try {
         driveResult = await uploadMediaToGoogleDrive({
           file: selectedFile,
-          companyId: company.companyId,
+          companyId: scopeCompanyId,
           expiresAtIso,
           accessToken: token,
           onProgress: (pct) => setUploadProgress(pct),
@@ -163,7 +338,7 @@ export const MediaPredictionPanel: React.FC<MediaPredictionPanelProps> = ({
           token = refreshed;
           driveResult = await uploadMediaToGoogleDrive({
             file: selectedFile,
-            companyId: company.companyId,
+            companyId: scopeCompanyId,
             expiresAtIso,
             accessToken: token,
             onProgress: (pct) => setUploadProgress(pct),
@@ -205,6 +380,13 @@ export const MediaPredictionPanel: React.FC<MediaPredictionPanelProps> = ({
       setLatestPredictions(predictions);
       setLatestSummary(summary);
       setDiscardedCount(discarded);
+
+      // Restart playing the video from the beginning so live predictions track immediately
+      if (extracted.mediaKind === 'video' && videoRef.current) {
+        videoRef.current.currentTime = 0;
+        setVideoCurrentTime(0);
+        videoRef.current.play().catch(() => {});
+      }
 
       // 3. Persist upload & prediction metadata in Firestore
       setStageLabel('Saving prediction results...');
@@ -396,9 +578,9 @@ export const MediaPredictionPanel: React.FC<MediaPredictionPanelProps> = ({
 
           <button
             type="button"
-            disabled={!selectedFile || isProcessing || !company}
+            disabled={!selectedFile || isProcessing}
             onClick={handleUploadAndPredict}
-            className="w-full py-2.5 px-4 bg-[#0B4DD8] hover:bg-[#083CB0] text-white text-xs font-semibold rounded-lg transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
+            className="w-full py-2.5 px-4 bg-[#0B4DD8] hover:bg-[#083CB0] text-white text-xs font-semibold rounded-lg transition-colors flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
           >
             <ScanEye className="w-4 h-4" />
             {isProcessing
@@ -413,7 +595,7 @@ export const MediaPredictionPanel: React.FC<MediaPredictionPanelProps> = ({
           </p>
         </section>
 
-        {/* Right: Prediction Visual Preview */}
+        {/* Right: Live Video / Image Prediction Preview */}
         <section className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-6 space-y-4">
           <div className="flex items-center justify-between pb-3 border-b border-slate-100">
             <div>
@@ -421,7 +603,9 @@ export const MediaPredictionPanel: React.FC<MediaPredictionPanelProps> = ({
                 PPE Prediction Output
               </h3>
               <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
-                {latestPredictions.length} detection(s) ≥70% confidence
+                {isSelectedVideo && latestPredictions.length > 0
+                  ? `${activeOverlayPredictions.length} active on frame · ${latestPredictions.length} total ≥70%`
+                  : `${latestPredictions.length} detection(s) ≥70% confidence`}
                 {discardedCount > 0 ? ` · ${discardedCount} below 70% discarded` : ''}
               </p>
             </div>
@@ -433,47 +617,156 @@ export const MediaPredictionPanel: React.FC<MediaPredictionPanelProps> = ({
             </div>
           </div>
 
-          <div className="relative aspect-video bg-slate-900 rounded-lg overflow-hidden flex items-center justify-center">
-            {previewUrl ? (
-              <>
-                <img
-                  src={previewUrl}
-                  alt="Uploaded media preview"
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-contain"
-                />
-                {latestPredictions.map((pred, idx) => {
-                  const isViolation = pred.status === 'violation';
-                  return (
-                    <div
-                      key={`${pred.ppeType}-${idx}`}
-                      className={`absolute border-2 pointer-events-none ${
-                        isViolation ? 'border-red-500' : 'border-emerald-400'
-                      }`}
-                      style={{
-                        left: `${pred.bboxX * 100}%`,
-                        top: `${pred.bboxY * 100}%`,
-                        width: `${pred.bboxW * 100}%`,
-                        height: `${pred.bboxH * 100}%`,
-                      }}
-                    >
-                      <span
-                        className={`block -mt-5 px-1.5 py-0.5 text-[10px] font-mono font-semibold text-white w-max ${
-                          isViolation ? 'bg-red-600' : 'bg-emerald-600'
+          <div className="bg-slate-900 rounded-lg overflow-hidden">
+            <div className="relative min-h-[280px] max-h-[440px] flex items-center justify-center overflow-hidden">
+              {isSelectedVideo && videoUrl ? (
+                <div className="relative inline-flex max-w-full max-h-[420px] items-center justify-center">
+                  <video
+                    ref={videoRef}
+                    src={videoUrl}
+                    autoPlay
+                    loop
+                    muted={isVideoMuted}
+                    playsInline
+                    onLoadedMetadata={(e) => {
+                      const v = e.currentTarget;
+                      setVideoDuration(Number.isFinite(v.duration) ? v.duration : 0);
+                      v.play().catch(() => {});
+                    }}
+                    onPlay={() => setIsVideoPlaying(true)}
+                    onPause={() => setIsVideoPlaying(false)}
+                    onTimeUpdate={(e) => setVideoCurrentTime(e.currentTarget.currentTime)}
+                    onClick={handleTogglePlay}
+                    className="block max-w-full max-h-[420px] w-auto h-auto object-contain cursor-pointer"
+                  />
+
+                  {/* Live Time-Synced PPE Bounding Boxes directly over the playing video */}
+                  {activeOverlayPredictions.map((pred, idx) => {
+                    const isViolation = pred.status === 'violation';
+                    const clampedTop = Math.max(0.04, pred.bboxY);
+                    return (
+                      <div
+                        key={`${pred.subject}-${pred.ppeType}-${idx}`}
+                        className={`absolute border-2 pointer-events-none ${
+                          isViolation ? 'border-red-500' : 'border-emerald-400'
                         }`}
+                        style={{
+                          left: `${pred.bboxX * 100}%`,
+                          top: `${pred.bboxY * 100}%`,
+                          width: `${pred.bboxW * 100}%`,
+                          height: `${pred.bboxH * 100}%`,
+                        }}
                       >
-                        {pred.ppeType} · {Math.round(pred.confidence * 100)}%
-                      </span>
-                    </div>
-                  );
-                })}
-              </>
-            ) : (
-              <div className="text-center text-slate-400 px-6">
-                <FileVideo className="w-8 h-8 mx-auto mb-2 opacity-60" />
-                <p className="text-xs">
-                  Select an image or video (up to 50 MB) to preview frames and PPE bounding detections.
-                </p>
+                        <span
+                          className={`block px-1.5 py-0.5 text-[10px] font-mono font-semibold text-white w-max shadow-xs ${
+                            clampedTop < 0.08 ? 'mt-0.5' : '-mt-5'
+                          } ${isViolation ? 'bg-red-600/95' : 'bg-[#0E7A20]/95'}`}
+                        >
+                          {pred.ppeType} · {Math.round(pred.confidence * 100)}%
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : previewUrl ? (
+                <div className="relative inline-flex max-w-full max-h-[420px] items-center justify-center">
+                  <img
+                    src={previewUrl}
+                    alt="Uploaded media preview"
+                    referrerPolicy="no-referrer"
+                    className="block max-w-full max-h-[420px] w-auto h-auto object-contain"
+                  />
+                  {activeOverlayPredictions.map((pred, idx) => {
+                    const isViolation = pred.status === 'violation';
+                    return (
+                      <div
+                        key={`${pred.ppeType}-${idx}`}
+                        className={`absolute border-2 pointer-events-none ${
+                          isViolation ? 'border-red-500' : 'border-emerald-400'
+                        }`}
+                        style={{
+                          left: `${pred.bboxX * 100}%`,
+                          top: `${pred.bboxY * 100}%`,
+                          width: `${pred.bboxW * 100}%`,
+                          height: `${pred.bboxH * 100}%`,
+                        }}
+                      >
+                        <span
+                          className={`block -mt-5 px-1.5 py-0.5 text-[10px] font-mono font-semibold text-white w-max ${
+                            isViolation ? 'bg-red-600' : 'bg-[#0E7A20]'
+                          }`}
+                        >
+                          {pred.ppeType} · {Math.round(pred.confidence * 100)}%
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="text-center text-slate-400 px-6 py-16">
+                  <FileVideo className="w-8 h-8 mx-auto mb-2 opacity-60" />
+                  <p className="text-xs">
+                    Select an image or video (up to 50 MB) to play live and overlay PPE bounding detections.
+                  </p>
+                </div>
+              )}
+            </div>
+
+            {/* Video Playback Controls + Keyframe Scrubber */}
+            {isSelectedVideo && videoUrl && (
+              <div className="px-4 py-2.5 bg-[#072B7A] border-t border-blue-900/60 flex items-center gap-3 text-white">
+                <button
+                  type="button"
+                  onClick={handleTogglePlay}
+                  aria-label={isVideoPlaying ? 'Pause video' : 'Play video'}
+                  className="p-1.5 rounded-md bg-[#0B4DD8] hover:bg-blue-600 transition-colors shrink-0"
+                >
+                  {isVideoPlaying ? (
+                    <Pause className="w-3.5 h-3.5" />
+                  ) : (
+                    <Play className="w-3.5 h-3.5" />
+                  )}
+                </button>
+
+                <span className="text-[11px] font-mono tabular-nums text-blue-100 whitespace-nowrap shrink-0">
+                  {formatSec(videoCurrentTime)} / {formatSec(videoDuration)}
+                </span>
+
+                <div className="relative flex-1 flex items-center">
+                  <input
+                    type="range"
+                    min={0}
+                    max={videoDuration || 1}
+                    step={0.05}
+                    value={Math.min(videoCurrentTime, videoDuration || 1)}
+                    onChange={(e) => handleSeekTo(Number(e.target.value))}
+                    aria-label="Seek video timeline"
+                    className="w-full h-1.5 accent-emerald-400 cursor-pointer"
+                  />
+                  {/* Detection keyframe markers on the timeline */}
+                  {videoDuration > 0 &&
+                    keyframeTimestamps.map((ts) => (
+                      <span
+                        key={ts}
+                        title={`Analyzed keyframe at ${ts}s`}
+                        className="absolute top-1/2 -translate-y-1/2 w-1.5 h-3 bg-emerald-400/90 rounded-full pointer-events-none"
+                        style={{ left: `${Math.min(99, (ts / videoDuration) * 100)}%` }}
+                      />
+                    ))}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setIsVideoMuted((prev) => !prev)}
+                  aria-label={isVideoMuted ? 'Unmute video' : 'Mute video'}
+                  className="p-1.5 rounded-md text-blue-100 hover:bg-blue-800/70 transition-colors shrink-0"
+                >
+                  {isVideoMuted ? (
+                    <VolumeX className="w-3.5 h-3.5" />
+                  ) : (
+                    <Volume2 className="w-3.5 h-3.5" />
+                  )}
+                </button>
               </div>
             )}
           </div>
@@ -485,20 +778,32 @@ export const MediaPredictionPanel: React.FC<MediaPredictionPanelProps> = ({
           )}
 
           {latestPredictions.length > 0 && (
-            <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg">
+            <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg max-h-60 overflow-y-auto">
               {latestPredictions.map((pred, idx) => (
                 <div
-                  key={`${pred.subject}-${idx}`}
-                  className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+                  key={`${pred.subject}-${pred.frameTimestampSec}-${idx}`}
+                  onClick={
+                    isSelectedVideo
+                      ? () => handleSeekTo(pred.frameTimestampSec || 0)
+                      : undefined
+                  }
+                  className={`px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs ${
+                    isSelectedVideo ? 'cursor-pointer hover:bg-blue-50/50 transition-colors' : ''
+                  }`}
                 >
                   <div className="flex items-center gap-2">
                     {pred.status === 'violation' ? (
                       <ShieldAlert className="w-4 h-4 text-red-600 shrink-0" />
                     ) : (
-                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <CheckCircle2 className="w-4 h-4 text-[#0E7A20] shrink-0" />
                     )}
                     <span className="font-semibold text-slate-900">{pred.ppeType}</span>
                     <span className="text-slate-500">· {pred.subject}</span>
+                    {isSelectedVideo && (
+                      <span className="font-mono text-[11px] text-[#0B4DD8]">
+                        @ {pred.frameTimestampSec.toFixed(1)}s
+                      </span>
+                    )}
                     {pred.notes && <span className="text-slate-500">— {pred.notes}</span>}
                   </div>
                   <span className="font-mono tabular-nums font-semibold text-slate-800">

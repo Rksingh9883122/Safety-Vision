@@ -697,7 +697,8 @@ export async function fetchMediaUploadsForScope(
 }
 
 export async function saveMediaUploadRecord(params: {
-  company: Company;
+  companyId: string;
+  ownerUid: string;
   fileName: string;
   mimeType: string;
   fileSizeBytes: number;
@@ -718,8 +719,8 @@ export async function saveMediaUploadRecord(params: {
   const uploadId = makeId('med');
   const record: MediaUploadRecord = {
     uploadId,
-    companyId: params.company.companyId,
-    ownerUid: params.company.ownerUid,
+    companyId: params.companyId,
+    ownerUid: params.ownerUid,
     fileName: clampString(params.fileName, 200),
     mimeType: clampString(params.mimeType || 'application/octet-stream', 100),
     fileSizeBytes: params.fileSizeBytes,

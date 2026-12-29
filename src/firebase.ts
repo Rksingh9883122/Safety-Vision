@@ -3,6 +3,7 @@ import {
   getAuth,
   GoogleAuthProvider,
   onAuthStateChanged,
+  reauthenticateWithPopup,
   signInWithPopup,
   User,
 } from 'firebase/auth';
@@ -16,9 +17,14 @@ export const auth = getAuth(app);
 export const DRIVE_FILE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
 export const SCOPES = [DRIVE_FILE_SCOPE];
 
-export const googleProvider = new GoogleAuthProvider();
-googleProvider.addScope(DRIVE_FILE_SCOPE);
-googleProvider.setCustomParameters({ prompt: 'select_account' });
+// Base provider for standard Firebase Google Sign-In (no extra Workspace scopes)
+export const baseGoogleProvider = new GoogleAuthProvider();
+baseGoogleProvider.setCustomParameters({ prompt: 'select_account' });
+
+// Drive provider for incremental Google Drive authorization (drive.file scope only)
+export const driveGoogleProvider = new GoogleAuthProvider();
+driveGoogleProvider.addScope(DRIVE_FILE_SCOPE);
+driveGoogleProvider.setCustomParameters({ prompt: 'consent select_account' });
 
 // Strictly in-memory OAuth token cache (never stored in localStorage/sessionStorage)
 let cachedDriveAccessToken: string | null = null;
@@ -37,11 +43,31 @@ export function clearDriveAccessToken(): void {
   cachedDriveAccessToken = null;
 }
 
+export async function signInWithGoogle(): Promise<User> {
+  const result = await signInWithPopup(auth, baseGoogleProvider);
+  return result.user;
+}
+
 export async function signInWithGoogleAndDrive(): Promise<{
   user: User;
   accessToken: string | null;
 }> {
-  const result = await signInWithPopup(auth, googleProvider);
+  const provider = new GoogleAuthProvider();
+  provider.addScope(DRIVE_FILE_SCOPE);
+  if (auth.currentUser?.email) {
+    provider.setCustomParameters({
+      login_hint: auth.currentUser.email,
+      prompt: 'consent',
+    });
+    const result = await reauthenticateWithPopup(auth.currentUser, provider);
+    const credential = GoogleAuthProvider.credentialFromResult(result);
+    if (credential?.accessToken) {
+      cachedDriveAccessToken = credential.accessToken;
+    }
+    return { user: result.user, accessToken: cachedDriveAccessToken };
+  }
+
+  const result = await signInWithPopup(auth, driveGoogleProvider);
   const credential = GoogleAuthProvider.credentialFromResult(result);
   if (credential?.accessToken) {
     cachedDriveAccessToken = credential.accessToken;

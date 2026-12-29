@@ -116,6 +116,7 @@ export async function deleteFileFromGoogleDrive(
 export interface FrameExtractionResult {
   mediaKind: 'image' | 'video';
   previewDataUrl: string;
+  durationSec: number;
   frames: Array<{ mimeType: string; dataBase64: string; timestampSec: number }>;
 }
 
@@ -154,6 +155,7 @@ export async function extractFramesForPrediction(file: File): Promise<FrameExtra
     return {
       mediaKind: 'image',
       previewDataUrl: jpegDataUrl,
+      durationSec: 0,
       frames: [{ mimeType: 'image/jpeg', dataBase64: base64, timestampSec: 0 }],
     };
   }
@@ -173,20 +175,23 @@ export async function extractFramesForPrediction(file: File): Promise<FrameExtra
       });
 
       const duration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 4;
-      const sampleFractions = [0.15, 0.4, 0.65, 0.85];
+      const sampleFractions =
+        duration <= 2 ? [0.15, 0.5, 0.85] : [0.06, 0.24, 0.42, 0.6, 0.78, 0.94];
       const frames: Array<{ mimeType: string; dataBase64: string; timestampSec: number }> = [];
       let previewDataUrl = '';
 
       const canvas = document.createElement('canvas');
-      const maxW = 960;
-      const scale = video.videoWidth > maxW ? maxW / video.videoWidth : 1;
-      canvas.width = Math.max(320, Math.round((video.videoWidth || 960) * scale));
-      canvas.height = Math.max(180, Math.round((video.videoHeight || 540) * scale));
+      const maxDim = 768;
+      const vw = video.videoWidth || 960;
+      const vh = video.videoHeight || 540;
+      const scale = Math.max(vw, vh) > maxDim ? maxDim / Math.max(vw, vh) : 1;
+      canvas.width = Math.max(240, Math.round(vw * scale));
+      canvas.height = Math.max(240, Math.round(vh * scale));
       const ctx = canvas.getContext('2d');
       if (!ctx) throw new Error('Canvas unavailable');
 
       for (const frac of sampleFractions) {
-        const targetSec = Math.min(Math.max(0.1, duration * frac), Math.max(0.1, duration - 0.1));
+        const targetSec = Math.min(Math.max(0.05, duration * frac), Math.max(0.05, duration - 0.05));
         await new Promise<void>((resolve) => {
           const onSeeked = () => {
             video.removeEventListener('seeked', onSeeked);
@@ -197,19 +202,20 @@ export async function extractFramesForPrediction(file: File): Promise<FrameExtra
         });
 
         ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-        const jpegDataUrl = canvas.toDataURL('image/jpeg', 0.85);
+        const jpegDataUrl = canvas.toDataURL('image/jpeg', 0.82);
         if (!previewDataUrl) previewDataUrl = jpegDataUrl;
         const base64 = jpegDataUrl.split(',')[1] || '';
         frames.push({
           mimeType: 'image/jpeg',
           dataBase64: base64,
-          timestampSec: Number(targetSec.toFixed(1)),
+          timestampSec: Number(targetSec.toFixed(2)),
         });
       }
 
       return {
         mediaKind: 'video',
         previewDataUrl,
+        durationSec: Number(duration.toFixed(2)),
         frames,
       };
     } finally {

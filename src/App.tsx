@@ -25,7 +25,7 @@ import { RtspMonitorGrid } from './components/RtspMonitorGrid';
 import {
   auth,
   clearDriveAccessToken,
-  signInWithGoogleAndDrive,
+  signInWithGoogle,
   testConnection,
 } from './firebase';
 import {
@@ -181,11 +181,16 @@ function SafetyVisionWorkspace() {
   const handleGoogleSignIn = async () => {
     setAuthError('');
     try {
-      await signInWithGoogleAndDrive();
+      await signInWithGoogle();
     } catch (err) {
-      setAuthError(
-        err instanceof Error ? err.message : 'Google Sign-In was interrupted.'
-      );
+      const msg = err instanceof Error ? err.message : '';
+      if (msg.includes('popup-closed-by-user') || msg.includes('access_denied')) {
+        setAuthError(
+          'Sign-in did not complete. If Google showed "Error 403: access_denied", add the email to Test users or click "Publish App" under Google Cloud Console → Google Auth Platform → Audience.'
+        );
+      } else {
+        setAuthError(msg || 'Google Sign-In was interrupted.');
+      }
     }
   };
 
@@ -450,9 +455,13 @@ function SafetyVisionWorkspace() {
     predictions: MediaPredictionItem[];
     summary: string;
   }) => {
-    if (!company) return;
+    if (!user) return;
+    const effectiveCompanyId =
+      company?.companyId || allCompanies[0]?.companyId || 'intelsense-admin';
+    const effectiveOwnerUid = company?.ownerUid || user.uid;
     const saved = await saveMediaUploadRecord({
-      company,
+      companyId: effectiveCompanyId,
+      ownerUid: effectiveOwnerUid,
       ...params,
     });
     setMediaUploads((prev) => [saved, ...prev]);

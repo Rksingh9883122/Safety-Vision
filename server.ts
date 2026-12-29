@@ -70,14 +70,24 @@ async function createServer() {
         return;
       }
 
-      const limitedFrames = frames.slice(0, 4);
+      const limitedFrames = frames.slice(0, 6);
+      const validTimestamps: number[] = [];
       const inputBlocks: Array<
         | { type: 'image'; mime_type: string; data: string }
         | { type: 'text'; text: string }
       > = [];
 
-      for (const frame of limitedFrames) {
+      for (let i = 0; i < limitedFrames.length; i++) {
+        const frame = limitedFrames[i];
         if (!frame.dataBase64 || !frame.mimeType) continue;
+        const ts = Number(Number(frame.timestampSec ?? 0).toFixed(2));
+        validTimestamps.push(ts);
+        if (mediaKind === 'video') {
+          inputBlocks.push({
+            type: 'text',
+            text: `Video Keyframe #${i + 1} at frameTimestampSec = ${ts}:`,
+          });
+        }
         inputBlocks.push({
           type: 'image',
           mime_type: frame.mimeType,
@@ -85,24 +95,35 @@ async function createServer() {
         });
       }
 
-      if (inputBlocks.length === 0) {
+      if (validTimestamps.length === 0) {
         res.status(400).json({ error: 'No valid visual frame payloads received.' });
         return;
       }
 
       inputBlocks.push({
         type: 'text',
-        text: `Analyze ${mediaKind === 'video' ? 'these extracted frames from the uploaded workplace safety video' : 'this uploaded workplace safety image'} (${fileName || 'uploaded media'}).
-Identify all Personal Protective Equipment (PPE) detections and compliance status across the 6 classes: Hardhat, High-Vis Vest, Safety Goggles, Gloves, Safety Boots, Respirator.
-Only report detections you are confident about. Assign an honest confidence score between 0.0 and 1.0, normalized bounding box coordinates (bboxX, bboxY, bboxW, bboxH between 0 and 1), subject label (e.g., Worker #1), compliance status ("compliant" or "violation"), and brief explanation notes.
+        text:
+          mediaKind === 'video'
+            ? `Analyze each of the ${validTimestamps.length} chronological video keyframes from ${fileName || 'uploaded video'} at exact timestamps [${validTimestamps.join(', ')}] seconds.
+For EACH keyframe timestamp, detect up to 4 prominent Personal Protective Equipment (PPE) items across: Hardhat, High-Vis Vest, Safety Goggles, Gloves, Safety Boots, Respirator.
+IMPORTANT:
+1. Set "frameTimestampSec" to the EXACT keyframe timestamp from [${validTimestamps.join(', ')}] where that box appears.
+2. Keep "subject" IDs consistent across frames for the same person (e.g., "Worker #1", "Worker #2") so boxes track smoothly during video playback.
+3. Provide tight normalized bounding boxes (bboxX, bboxY, bboxW, bboxH between 0 and 1) matching the item's exact position IN THAT SPECIFIC FRAME.
+4. Assign an honest confidence score (0.0 to 1.0), status ("compliant" or "violation"), and short notes (<10 words).
+Active model context: ${modelName || 'SafetyVision-YOLOv8x-PPE'}.`
+            : `Analyze this uploaded workplace safety image (${fileName || 'uploaded media'}).
+Identify up to 12 prominent Personal Protective Equipment (PPE) detections across the 6 classes: Hardhat, High-Vis Vest, Safety Goggles, Gloves, Safety Boots, Respirator.
+Only report detections you are confident about. Assign an honest confidence score between 0.0 and 1.0, tight normalized bounding box coordinates (bboxX, bboxY, bboxW, bboxH between 0 and 1), subject label (e.g., Worker #1), compliance status ("compliant" or "violation"), frameTimestampSec = 0, and short notes (under 12 words).
 Active model context: ${modelName || 'SafetyVision-YOLOv8x-PPE'}.`,
       });
 
       const interaction = await ai.interactions.create({
         model: 'gemini-helium',
         system_instruction:
-          'You are an industrial workplace safety computer-vision analyzer. Return accurate PPE compliance and violation detections strictly in the requested JSON schema.',
+          'You are a fast industrial workplace safety vision analyzer. Return accurate PPE compliance and violation detections strictly in the requested JSON schema with tight normalized bounding boxes (0..1) and exact frameTimestampSec values. Keep notes concise.',
         input: inputBlocks,
+        generation_config: { thinking_level: 'minimal' },
         store: false,
         response_format: {
           type: 'text',
@@ -140,7 +161,18 @@ Active model context: ${modelName || 'SafetyVision-YOLOv8x-PPE'}.`,
                     bboxW: { type: 'number' },
                     bboxH: { type: 'number' },
                   },
-                  required: ['ppeType', 'status', 'confidence', 'subject', 'notes'],
+                  required: [
+                    'ppeType',
+                    'status',
+                    'confidence',
+                    'subject',
+                    'notes',
+                    'frameTimestampSec',
+                    'bboxX',
+                    'bboxY',
+                    'bboxW',
+                    'bboxH',
+                  ],
                 },
               },
             },
@@ -157,6 +189,20 @@ Active model context: ${modelName || 'SafetyVision-YOLOv8x-PPE'}.`,
         parsed = { summary: rawText, detections: [] };
       }
 
+      const snapToTimestamp = (ts: number): number => {
+        if (mediaKind !== 'video' || validTimestamps.length === 0) return 0;
+        let best = validTimestamps[0];
+        let bestDist = Math.abs(ts - best);
+        for (const candidate of validTimestamps) {
+          const dist = Math.abs(ts - candidate);
+          if (dist < bestDist) {
+            best = candidate;
+            bestDist = dist;
+          }
+        }
+        return best;
+      };
+
       const rawList = Array.isArray(parsed.detections) ? parsed.detections : [];
       const qualified = rawList
         .filter((d) => {
@@ -167,18 +213,24 @@ Active model context: ${modelName || 'SafetyVision-YOLOv8x-PPE'}.`,
             Boolean(d.ppeType && ALLOWED_PPE.has(d.ppeType))
           );
         })
-        .map((d) => ({
-          ppeType: d.ppeType as string,
-          status: d.status === 'violation' ? 'violation' : 'compliant',
-          confidence: Number(Number(d.confidence).toFixed(2)),
-          subject: String(d.subject || 'Worker #1').slice(0, 80),
-          notes: String(d.notes || '').slice(0, 240),
-          frameTimestampSec: Number(d.frameTimestampSec ?? 0),
-          bboxX: Math.min(0.85, Math.max(0.02, Number(d.bboxX ?? 0.35))),
-          bboxY: Math.min(0.85, Math.max(0.02, Number(d.bboxY ?? 0.35))),
-          bboxW: Math.min(0.6, Math.max(0.08, Number(d.bboxW ?? 0.16))),
-          bboxH: Math.min(0.6, Math.max(0.08, Number(d.bboxH ?? 0.24))),
-        }));
+        .map((d) => {
+          const x = Math.min(0.92, Math.max(0.01, Number(d.bboxX ?? 0.3)));
+          const y = Math.min(0.92, Math.max(0.01, Number(d.bboxY ?? 0.3)));
+          const w = Math.min(0.98 - x, Math.max(0.05, Number(d.bboxW ?? 0.16)));
+          const h = Math.min(0.98 - y, Math.max(0.05, Number(d.bboxH ?? 0.16)));
+          return {
+            ppeType: d.ppeType as string,
+            status: d.status === 'violation' ? 'violation' : 'compliant',
+            confidence: Number(Number(d.confidence).toFixed(2)),
+            subject: String(d.subject || 'Worker #1').slice(0, 80),
+            notes: String(d.notes || '').slice(0, 240),
+            frameTimestampSec: snapToTimestamp(Number(d.frameTimestampSec ?? 0)),
+            bboxX: Number(x.toFixed(3)),
+            bboxY: Number(y.toFixed(3)),
+            bboxW: Number(w.toFixed(3)),
+            bboxH: Number(h.toFixed(3)),
+          };
+        });
 
       res.json({
         summary: parsed.summary || 'PPE inspection complete.',

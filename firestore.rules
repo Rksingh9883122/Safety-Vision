@@ -426,10 +426,10 @@ service cloud.firestore {
         && isValidMediaUpload(incoming())
         && incoming().uploadId == uploadId
         && incoming().createdAt == request.time
-        && exists(/databases/$(database)/documents/companies/$(incoming().companyId))
         && (
           isAdmin() || (
             incoming().ownerUid == request.auth.uid
+            && exists(/databases/$(database)/documents/companies/$(incoming().companyId))
             && get(/databases/$(database)/documents/companies/$(incoming().companyId)).data.ownerUid == request.auth.uid
           )
         );
