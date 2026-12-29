@@ -1,0 +1,6 @@
+{
+  "name": "Safety Vision",
+  "description": "Industrial PPE compliance and RTSP camera monitoring platform with bifurcated analytics, evidence clip downloads, Company Admin trial portals, and Intelsense model weights management.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

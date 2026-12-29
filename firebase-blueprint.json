@@ -1,0 +1,294 @@
+{
+  "entities": {
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Explicit Intelsense administrator registry document.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 200 },
+        "role": { "type": "string", "enum": ["intelsense_admin"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "role", "createdAt"]
+    },
+    "Company": {
+      "title": "Company",
+      "description": "Registered Company Admin account with voluntary evaluation consent, trial window (1 week to 1 month), and RTSP camera quota (max 5 free).",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerEmail": { "type": "string", "maxLength": 200 },
+        "companyName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "adminName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "loginMethod": { "type": "string", "enum": ["google", "email_google"] },
+        "voluntaryConsent": { "type": "boolean" },
+        "consentAcceptedAt": { "type": "string", "maxLength": 64 },
+        "trialDurationDays": { "type": "number" },
+        "trialExpiresAt": { "type": "string", "maxLength": 64 },
+        "maxCameras": { "type": "number" },
+        "cameraCount": { "type": "number" },
+        "accessStatus": { "type": "string", "enum": ["active", "suspended", "expired"] },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "companyId",
+        "ownerUid",
+        "ownerEmail",
+        "companyName",
+        "adminName",
+        "loginMethod",
+        "voluntaryConsent",
+        "consentAcceptedAt",
+        "trialDurationDays",
+        "trialExpiresAt",
+        "maxCameras",
+        "cameraCount",
+        "accessStatus",
+        "notes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CameraStream": {
+      "title": "CameraStream",
+      "description": "Location-mapped RTSP camera stream monitored for PPE compliance.",
+      "type": "object",
+      "properties": {
+        "cameraId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "locationName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "rtspUrl": { "type": "string", "minLength": 10, "maxLength": 300, "pattern": "^rtsps?://.+" },
+        "streamStatus": { "type": "string", "enum": ["online", "offline", "paused"] },
+        "ppeComplianceStatus": { "type": "string", "enum": ["compliant", "warning", "violation"] },
+        "requiredPpe": { "type": "array" },
+        "activeWeightId": { "type": "string", "maxLength": 128 },
+        "feedImageKey": { "type": "string", "maxLength": 120 },
+        "fps": { "type": "number" },
+        "lastCheckedAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "cameraId",
+        "companyId",
+        "ownerUid",
+        "locationName",
+        "rtspUrl",
+        "streamStatus",
+        "ppeComplianceStatus",
+        "requiredPpe",
+        "activeWeightId",
+        "feedImageKey",
+        "fps",
+        "lastCheckedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PpeObservation": {
+      "title": "PpeObservation",
+      "description": "Individual PPE detection event bifurcated by location, PPE type, compliance outcome, and downloadable clip/image evidence.",
+      "type": "object",
+      "properties": {
+        "observationId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "cameraId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "locationName": { "type": "string", "maxLength": 120 },
+        "ppeType": {
+          "type": "string",
+          "enum": ["Hardhat", "High-Vis Vest", "Safety Goggles", "Gloves", "Safety Boots", "Respirator"]
+        },
+        "status": { "type": "string", "enum": ["compliant", "violation"] },
+        "confidence": {
+          "type": "number",
+          "description": "Model detection confidence score; only >= 0.70 (70%) observations are considered."
+        },
+        "workerLabel": { "type": "string", "maxLength": 80 },
+        "weightId": { "type": "string", "maxLength": 128 },
+        "weightName": { "type": "string", "maxLength": 120 },
+        "feedImageKey": { "type": "string", "maxLength": 120 },
+        "bboxX": { "type": "number" },
+        "bboxY": { "type": "number" },
+        "bboxW": { "type": "number" },
+        "bboxH": { "type": "number" },
+        "clipDurationSec": { "type": "number" },
+        "observedAt": { "type": "string", "maxLength": 64 },
+        "monthKey": { "type": "string", "maxLength": 16 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "observationId",
+        "companyId",
+        "ownerUid",
+        "cameraId",
+        "locationName",
+        "ppeType",
+        "status",
+        "confidence",
+        "workerLabel",
+        "weightId",
+        "weightName",
+        "feedImageKey",
+        "bboxX",
+        "bboxY",
+        "bboxW",
+        "bboxH",
+        "clipDurationSec",
+        "observedAt",
+        "monthKey",
+        "createdAt"
+      ]
+    },
+    "ModelWeight": {
+      "title": "ModelWeight",
+      "description": "Trained object-detection model weights uploaded and monitored by Intelsense Admin.",
+      "type": "object",
+      "properties": {
+        "weightId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "version": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "framework": { "type": "string", "enum": ["YOLOv8", "YOLOv11", "RT-DETR", "ONNX-Runtime", "TensorRT"] },
+        "fileName": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "fileSizeMb": { "type": "number" },
+        "checksum": { "type": "string", "maxLength": 80 },
+        "classes": { "type": "array" },
+        "mAP50": { "type": "number" },
+        "precision": { "type": "number" },
+        "recall": { "type": "number" },
+        "f1Score": { "type": "number" },
+        "avgLatencyMs": { "type": "number" },
+        "inferenceFps": { "type": "number" },
+        "driftPct": { "type": "number" },
+        "isActive": { "type": "boolean" },
+        "uploadedBy": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "weightId",
+        "name",
+        "version",
+        "framework",
+        "fileName",
+        "fileSizeMb",
+        "checksum",
+        "classes",
+        "mAP50",
+        "precision",
+        "recall",
+        "f1Score",
+        "avgLatencyMs",
+        "inferenceFps",
+        "driftPct",
+        "isActive",
+        "uploadedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminCommunication": {
+      "title": "AdminCommunication",
+      "description": "Support and access-control communications routed to admin@intelsense.org.",
+      "type": "object",
+      "properties": {
+        "messageId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderEmail": { "type": "string", "maxLength": 200 },
+        "recipientEmail": { "type": "string", "maxLength": 200 },
+        "subject": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "category": { "type": "string", "enum": ["trial_extension", "camera_quota", "model_weights", "general_support"] },
+        "body": { "type": "string", "minLength": 2, "maxLength": 1500 },
+        "status": { "type": "string", "enum": ["open", "in_review", "resolved"] },
+        "adminReply": { "type": "string", "maxLength": 1500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "messageId",
+        "companyId",
+        "senderUid",
+        "senderEmail",
+        "recipientEmail",
+        "subject",
+        "category",
+        "body",
+        "status",
+        "adminReply",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MediaUpload": {
+      "title": "MediaUpload",
+      "description": "Uploaded <=50 MB video/image stored on Google Drive with 1-day auto-delete TTL and >=70% confidence PPE predictions.",
+      "type": "object",
+      "properties": {
+        "uploadId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fileName": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "mimeType": { "type": "string", "minLength": 3, "maxLength": 100 },
+        "fileSizeBytes": { "type": "number" },
+        "driveFileId": { "type": "string", "maxLength": 200 },
+        "driveWebViewLink": { "type": "string", "maxLength": 400 },
+        "expiresAt": { "type": "string", "maxLength": 64 },
+        "predictions": { "type": "array" },
+        "summary": { "type": "string", "maxLength": 600 },
+        "status": { "type": "string", "enum": ["active", "expired", "deleted"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uploadId",
+        "companyId",
+        "ownerUid",
+        "fileName",
+        "mimeType",
+        "fileSizeBytes",
+        "driveFileId",
+        "driveWebViewLink",
+        "expiresAt",
+        "predictions",
+        "summary",
+        "status",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Explicit Intelsense administrator accounts."
+    },
+    "/companies/{companyId}": {
+      "schema": { "$ref": "#/entities/Company" },
+      "description": "Registered company admins with trial status and camera quotas."
+    },
+    "/cameras/{cameraId}": {
+      "schema": { "$ref": "#/entities/CameraStream" },
+      "description": "RTSP camera streams configured per company location."
+    },
+    "/observations/{observationId}": {
+      "schema": { "$ref": "#/entities/PpeObservation" },
+      "description": "Bifurcated PPE detection observations with 5-second clip and snapshot metadata."
+    },
+    "/modelWeights/{weightId}": {
+      "schema": { "$ref": "#/entities/ModelWeight" },
+      "description": "Trained object-detection model weights and performance metrics managed by Intelsense Admin."
+    },
+    "/communications/{messageId}": {
+      "schema": { "$ref": "#/entities/AdminCommunication" },
+      "description": "Communication threads routed to admin@intelsense.org."
+    },
+    "/mediaUploads/{uploadId}": {
+      "schema": { "$ref": "#/entities/MediaUpload" },
+      "description": "Uploaded <=50MB videos and images on Google Drive with 1-day auto-deletion and PPE predictions."
+    }
+  }
+}

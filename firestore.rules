@@ -1,0 +1,452 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Helper Primitives ---
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEmail(email) {
+      return email is string && email.size() >= 3 && email.size() <= 200;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'admin@intelsense.org' ||
+        request.auth.token.email == 'raj.singh.hse@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isOwner(ownerUid) {
+      return isVerified() && request.auth.uid == ownerUid;
+    }
+
+    // --- Entity Validation Helpers ---
+    function isValidAdminUser(data) {
+      return data.keys().hasAll(['uid', 'email', 'role', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'role', 'createdAt'])
+        && isValidId(data.uid)
+        && isValidEmail(data.email)
+        && data.role == 'intelsense_admin'
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCompany(data) {
+      return data.keys().hasAll([
+          'companyId', 'ownerUid', 'ownerEmail', 'companyName', 'adminName',
+          'loginMethod', 'voluntaryConsent', 'consentAcceptedAt',
+          'trialDurationDays', 'trialExpiresAt', 'maxCameras', 'cameraCount',
+          'accessStatus', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'companyId', 'ownerUid', 'ownerEmail', 'companyName', 'adminName',
+          'loginMethod', 'voluntaryConsent', 'consentAcceptedAt',
+          'trialDurationDays', 'trialExpiresAt', 'maxCameras', 'cameraCount',
+          'accessStatus', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.companyId)
+        && isValidId(data.ownerUid)
+        && isValidEmail(data.ownerEmail)
+        && data.companyName is string && data.companyName.size() >= 2 && data.companyName.size() <= 120
+        && data.adminName is string && data.adminName.size() >= 2 && data.adminName.size() <= 120
+        && data.loginMethod in ['google', 'email_google']
+        && data.voluntaryConsent is bool
+        && data.consentAcceptedAt is string && data.consentAcceptedAt.size() <= 64
+        && data.trialDurationDays is number && data.trialDurationDays >= 7 && data.trialDurationDays <= 30
+        && data.trialExpiresAt is string && data.trialExpiresAt.size() <= 64
+        && data.maxCameras is number && data.maxCameras >= 1 && data.maxCameras <= 50
+        && data.cameraCount is number && data.cameraCount >= 0 && data.cameraCount <= 50
+        && data.accessStatus in ['active', 'suspended', 'expired']
+        && data.notes is string && data.notes.size() <= 500
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCameraStream(data) {
+      return data.keys().hasAll([
+          'cameraId', 'companyId', 'ownerUid', 'locationName', 'rtspUrl',
+          'streamStatus', 'ppeComplianceStatus', 'requiredPpe', 'activeWeightId',
+          'feedImageKey', 'fps', 'lastCheckedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'cameraId', 'companyId', 'ownerUid', 'locationName', 'rtspUrl',
+          'streamStatus', 'ppeComplianceStatus', 'requiredPpe', 'activeWeightId',
+          'feedImageKey', 'fps', 'lastCheckedAt', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.cameraId)
+        && isValidId(data.companyId)
+        && isValidId(data.ownerUid)
+        && data.locationName is string && data.locationName.size() >= 2 && data.locationName.size() <= 120
+        && data.rtspUrl is string && data.rtspUrl.size() >= 10 && data.rtspUrl.size() <= 300 && data.rtspUrl.matches('^rtsps?://.+')
+        && data.streamStatus in ['online', 'offline', 'paused']
+        && data.ppeComplianceStatus in ['compliant', 'warning', 'violation']
+        && data.requiredPpe is list && data.requiredPpe.size() >= 1 && data.requiredPpe.size() <= 8
+        && data.requiredPpe[0] is string && data.requiredPpe[0].size() <= 40
+        && data.activeWeightId is string && data.activeWeightId.size() <= 128
+        && data.feedImageKey is string && data.feedImageKey.size() <= 120
+        && data.fps is number && data.fps >= 1 && data.fps <= 60
+        && data.lastCheckedAt is string && data.lastCheckedAt.size() <= 64
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidObservation(data) {
+      return data.keys().hasAll([
+          'observationId', 'companyId', 'ownerUid', 'cameraId', 'locationName',
+          'ppeType', 'status', 'confidence', 'workerLabel', 'weightId',
+          'weightName', 'feedImageKey', 'bboxX', 'bboxY', 'bboxW', 'bboxH',
+          'clipDurationSec', 'observedAt', 'monthKey', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'observationId', 'companyId', 'ownerUid', 'cameraId', 'locationName',
+          'ppeType', 'status', 'confidence', 'workerLabel', 'weightId',
+          'weightName', 'feedImageKey', 'bboxX', 'bboxY', 'bboxW', 'bboxH',
+          'clipDurationSec', 'observedAt', 'monthKey', 'createdAt'
+        ])
+        && isValidId(data.observationId)
+        && isValidId(data.companyId)
+        && isValidId(data.ownerUid)
+        && isValidId(data.cameraId)
+        && data.locationName is string && data.locationName.size() >= 2 && data.locationName.size() <= 120
+        && data.ppeType in ['Hardhat', 'High-Vis Vest', 'Safety Goggles', 'Gloves', 'Safety Boots', 'Respirator']
+        && data.status in ['compliant', 'violation']
+        && data.confidence is number && data.confidence >= 0.7 && data.confidence <= 1
+        && data.workerLabel is string && data.workerLabel.size() >= 1 && data.workerLabel.size() <= 80
+        && data.weightId is string && data.weightId.size() <= 128
+        && data.weightName is string && data.weightName.size() <= 120
+        && data.feedImageKey is string && data.feedImageKey.size() <= 120
+        && data.bboxX is number && data.bboxX >= 0 && data.bboxX <= 1
+        && data.bboxY is number && data.bboxY >= 0 && data.bboxY <= 1
+        && data.bboxW is number && data.bboxW >= 0 && data.bboxW <= 1
+        && data.bboxH is number && data.bboxH >= 0 && data.bboxH <= 1
+        && data.clipDurationSec is number && data.clipDurationSec >= 1 && data.clipDurationSec <= 30
+        && data.observedAt is string && data.observedAt.size() <= 64
+        && data.monthKey is string && data.monthKey.size() <= 16
+        && data.createdAt is timestamp;
+    }
+
+    function isValidModelWeight(data) {
+      return data.keys().hasAll([
+          'weightId', 'name', 'version', 'framework', 'fileName', 'fileSizeMb',
+          'checksum', 'classes', 'mAP50', 'precision', 'recall', 'f1Score',
+          'avgLatencyMs', 'inferenceFps', 'driftPct', 'isActive', 'uploadedBy',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'weightId', 'name', 'version', 'framework', 'fileName', 'fileSizeMb',
+          'checksum', 'classes', 'mAP50', 'precision', 'recall', 'f1Score',
+          'avgLatencyMs', 'inferenceFps', 'driftPct', 'isActive', 'uploadedBy',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.weightId)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
+        && data.version is string && data.version.size() >= 1 && data.version.size() <= 40
+        && data.framework in ['YOLOv8', 'YOLOv11', 'RT-DETR', 'ONNX-Runtime', 'TensorRT']
+        && data.fileName is string && data.fileName.size() >= 3 && data.fileName.size() <= 160
+        && data.fileSizeMb is number && data.fileSizeMb > 0 && data.fileSizeMb <= 5000
+        && data.checksum is string && data.checksum.size() <= 80
+        && data.classes is list && data.classes.size() >= 1 && data.classes.size() <= 12
+        && data.classes[0] is string && data.classes[0].size() <= 40
+        && data.mAP50 is number && data.mAP50 >= 0 && data.mAP50 <= 100
+        && data.precision is number && data.precision >= 0 && data.precision <= 100
+        && data.recall is number && data.recall >= 0 && data.recall <= 100
+        && data.f1Score is number && data.f1Score >= 0 && data.f1Score <= 100
+        && data.avgLatencyMs is number && data.avgLatencyMs >= 1 && data.avgLatencyMs <= 500
+        && data.inferenceFps is number && data.inferenceFps >= 1 && data.inferenceFps <= 240
+        && data.driftPct is number && data.driftPct >= 0 && data.driftPct <= 100
+        && data.isActive is bool
+        && isValidEmail(data.uploadedBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCommunication(data) {
+      return data.keys().hasAll([
+          'messageId', 'companyId', 'senderUid', 'senderEmail', 'recipientEmail',
+          'subject', 'category', 'body', 'status', 'adminReply', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'messageId', 'companyId', 'senderUid', 'senderEmail', 'recipientEmail',
+          'subject', 'category', 'body', 'status', 'adminReply', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.messageId)
+        && isValidId(data.companyId)
+        && isValidId(data.senderUid)
+        && isValidEmail(data.senderEmail)
+        && data.recipientEmail == 'admin@intelsense.org'
+        && data.subject is string && data.subject.size() >= 2 && data.subject.size() <= 160
+        && data.category in ['trial_extension', 'camera_quota', 'model_weights', 'general_support']
+        && data.body is string && data.body.size() >= 2 && data.body.size() <= 1500
+        && data.status in ['open', 'in_review', 'resolved']
+        && data.adminReply is string && data.adminReply.size() <= 1500
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMediaUpload(data) {
+      return data.keys().hasAll([
+          'uploadId', 'companyId', 'ownerUid', 'fileName', 'mimeType',
+          'fileSizeBytes', 'driveFileId', 'driveWebViewLink', 'expiresAt',
+          'predictions', 'summary', 'status', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'uploadId', 'companyId', 'ownerUid', 'fileName', 'mimeType',
+          'fileSizeBytes', 'driveFileId', 'driveWebViewLink', 'expiresAt',
+          'predictions', 'summary', 'status', 'createdAt'
+        ])
+        && isValidId(data.uploadId)
+        && isValidId(data.companyId)
+        && isValidId(data.ownerUid)
+        && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 200
+        && data.mimeType is string && data.mimeType.size() >= 3 && data.mimeType.size() <= 100
+        && data.fileSizeBytes is number && data.fileSizeBytes > 0 && data.fileSizeBytes <= 52428800
+        && data.driveFileId is string && data.driveFileId.size() <= 200
+        && data.driveWebViewLink is string && data.driveWebViewLink.size() <= 400
+        && data.expiresAt is string && data.expiresAt.size() <= 64
+        && data.predictions is list && data.predictions.size() <= 30
+        && (data.predictions.size() == 0 || (
+          data.predictions[0] is map
+          && data.predictions[0].confidence is number
+          && data.predictions[0].confidence >= 0.7
+          && data.predictions[0].confidence <= 1
+        ))
+        && data.summary is string && data.summary.size() <= 600
+        && data.status in ['active', 'expired', 'deleted']
+        && data.createdAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // Admins Registry
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && (isAdmin() || isOwner(adminUid));
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidId(adminUid)
+        && isValidAdminUser(incoming())
+        && incoming().uid == adminUid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(adminUid);
+    }
+
+    // Companies
+    match /companies/{companyId} {
+      allow get: if isValidId(companyId) && (isAdmin() || isOwner(existing().ownerUid));
+      allow list: if isAdmin() || (isVerified() && existing().ownerUid == request.auth.uid);
+      allow create: if isVerified()
+        && isValidId(companyId)
+        && isValidCompany(incoming())
+        && incoming().companyId == companyId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            incoming().ownerUid == request.auth.uid
+            && incoming().voluntaryConsent == true
+            && incoming().maxCameras <= 5
+            && incoming().cameraCount == 0
+            && incoming().accessStatus == 'active'
+          )
+        );
+      allow update: if isVerified()
+        && isValidId(companyId)
+        && isValidCompany(incoming())
+        && incoming().companyId == existing().companyId
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'companyName', 'adminName', 'trialDurationDays', 'trialExpiresAt',
+            'maxCameras', 'cameraCount', 'accessStatus', 'notes', 'updatedAt'
+          ])) ||
+          (isOwner(existing().ownerUid)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'companyName', 'adminName', 'cameraCount', 'updatedAt'
+            ])
+            && incoming().cameraCount >= 0
+            && incoming().cameraCount <= existing().maxCameras
+          )
+        );
+      allow delete: if isAdmin() && isValidId(companyId);
+    }
+
+    // RTSP Camera Streams
+    match /cameras/{cameraId} {
+      allow get: if isValidId(cameraId) && (isAdmin() || isOwner(existing().ownerUid));
+      allow list: if isAdmin() || (isVerified() && existing().ownerUid == request.auth.uid);
+      allow create: if isVerified()
+        && isValidId(cameraId)
+        && isValidCameraStream(incoming())
+        && incoming().cameraId == cameraId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/companies/$(incoming().companyId))
+        && (
+          isAdmin() || (
+            incoming().ownerUid == request.auth.uid
+            && get(/databases/$(database)/documents/companies/$(incoming().companyId)).data.ownerUid == request.auth.uid
+            && get(/databases/$(database)/documents/companies/$(incoming().companyId)).data.accessStatus == 'active'
+            && getAfter(/databases/$(database)/documents/companies/$(incoming().companyId)).data.cameraCount
+               <= get(/databases/$(database)/documents/companies/$(incoming().companyId)).data.maxCameras
+          )
+        );
+      allow update: if isVerified()
+        && isValidId(cameraId)
+        && isValidCameraStream(incoming())
+        && incoming().cameraId == existing().cameraId
+        && incoming().companyId == existing().companyId
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            isOwner(existing().ownerUid)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'locationName', 'rtspUrl', 'streamStatus', 'ppeComplianceStatus',
+              'requiredPpe', 'activeWeightId', 'feedImageKey', 'fps',
+              'lastCheckedAt', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(cameraId) && (
+        isAdmin() || isOwner(existing().ownerUid)
+      );
+    }
+
+    // PPE Observations
+    match /observations/{observationId} {
+      allow get: if isValidId(observationId) && (isAdmin() || isOwner(existing().ownerUid));
+      allow list: if isAdmin() || (isVerified() && existing().ownerUid == request.auth.uid);
+      allow create: if isVerified()
+        && isValidId(observationId)
+        && isValidObservation(incoming())
+        && incoming().observationId == observationId
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/cameras/$(incoming().cameraId))
+        && (
+          isAdmin() || (
+            incoming().ownerUid == request.auth.uid
+            && get(/databases/$(database)/documents/cameras/$(incoming().cameraId)).data.ownerUid == request.auth.uid
+          )
+        );
+      allow update: if isVerified()
+        && isValidId(observationId)
+        && isValidObservation(incoming())
+        && incoming().observationId == existing().observationId
+        && incoming().companyId == existing().companyId
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().cameraId == existing().cameraId
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin() || (
+            isOwner(existing().ownerUid)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'confidence'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(observationId);
+    }
+
+    // Trained Model Weights (Intelsense Admin Controlled)
+    match /modelWeights/{weightId} {
+      allow get: if isValidId(weightId) && isVerified();
+      allow list: if isVerified();
+      allow create: if isAdmin()
+        && isValidId(weightId)
+        && isValidModelWeight(incoming())
+        && incoming().weightId == weightId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(weightId)
+        && isValidModelWeight(incoming())
+        && incoming().weightId == existing().weightId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(weightId);
+    }
+
+    // Communications routed to admin@intelsense.org
+    match /communications/{messageId} {
+      allow get: if isValidId(messageId) && (isAdmin() || isOwner(existing().senderUid));
+      allow list: if isAdmin() || (isVerified() && existing().senderUid == request.auth.uid);
+      allow create: if isVerified()
+        && isValidId(messageId)
+        && isValidCommunication(incoming())
+        && incoming().messageId == messageId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            incoming().senderUid == request.auth.uid
+            && incoming().status == 'open'
+            && incoming().adminReply == ''
+          )
+        );
+      allow update: if isAdmin()
+        && isValidId(messageId)
+        && isValidCommunication(incoming())
+        && incoming().messageId == existing().messageId
+        && incoming().senderUid == existing().senderUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminReply', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(messageId);
+    }
+
+    // Uploaded <= 50 MB videos & images backed by Google Drive (1-day retention)
+    match /mediaUploads/{uploadId} {
+      allow get: if isValidId(uploadId) && (isAdmin() || isOwner(existing().ownerUid));
+      allow list: if isAdmin() || (isVerified() && existing().ownerUid == request.auth.uid);
+      allow create: if isVerified()
+        && isValidId(uploadId)
+        && isValidMediaUpload(incoming())
+        && incoming().uploadId == uploadId
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/companies/$(incoming().companyId))
+        && (
+          isAdmin() || (
+            incoming().ownerUid == request.auth.uid
+            && get(/databases/$(database)/documents/companies/$(incoming().companyId)).data.ownerUid == request.auth.uid
+          )
+        );
+      allow update: if isVerified()
+        && isValidId(uploadId)
+        && isValidMediaUpload(incoming())
+        && incoming().uploadId == existing().uploadId
+        && incoming().companyId == existing().companyId
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin() || (
+            isOwner(existing().ownerUid)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'predictions', 'summary'])
+          )
+        );
+      allow delete: if isValidId(uploadId) && (isAdmin() || isOwner(existing().ownerUid));
+    }
+  }
+}
