@@ -3,14 +3,24 @@ import hmac
 import io
 import os
 import re
-from typing import List, Literal, Optional, Tuple
+from typing import Dict, List, Literal, Optional, Tuple
 
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Query
 from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel, Field
 from ultralytics import YOLO
 
-MODEL_PATH = os.environ.get("YOLO_MODEL_PATH", "/app/models/yolo26n.pt")
+def resolve_model_path() -> str:
+    explicit = os.environ.get("YOLO_MODEL_PATH", "").strip()
+    if explicit:
+        return explicit
+    for candidate in ("/app/models/best.pt", "/app/models/yolo26n.pt"):
+        if os.path.isfile(candidate):
+            return candidate
+    return "/app/models/best.pt"
+
+
+MODEL_PATH = resolve_model_path()
 EXPECTED_API_KEY = os.environ.get("YOLO_INFERENCE_API_KEY", "").strip()
 MAX_FRAMES = 6
 MAX_IMAGE_BYTES = 12 * 1024 * 1024  # 12 MB decoded per frame
@@ -25,13 +35,13 @@ def get_model() -> YOLO:
         if not os.path.isfile(MODEL_PATH):
             raise RuntimeError(
                 f"YOLO weights file not found at {MODEL_PATH}. "
-                "Place yolo26n.pt in /app/models/yolo26n.pt or set YOLO_MODEL_PATH."
+                "Place best.pt or yolo26n.pt in /app/models/ or set YOLO_MODEL_PATH."
             )
         _model = YOLO(MODEL_PATH)
     return _model
 
 
-app = FastAPI(title="Safety Vision YOLO 26 Inference Server", version="1.0.0")
+app = FastAPI(title="Safety Vision YOLO 26 Inference Server", version="1.1.0")
 
 
 class FrameInput(BaseModel):
@@ -61,31 +71,105 @@ class DetectionItem(BaseModel):
     bboxH: float
 
 
-VIOLATION_PREFIX_RE = re.compile(
-    r"^(no[\s_\-]?|without[\s_\-]?|missing[\s_\-]?|non[\s_\-]?)", re.IGNORECASE
+VIOLATION_RE = re.compile(
+    r"(^|[\s_\-])(no|without|missing|non|not[\s_\-]?wearing|bare)([\s_\-]|$)",
+    re.IGNORECASE,
 )
+
+# Guard against general-purpose COCO labels that accidentally contain PPE substrings
+NON_PPE_EXCLUSIONS = {
+    "baseball glove",
+    "baseball bat",
+    "wine glass",
+    "drinking glass",
+    "bottle cap",
+    "lens cap",
+    "swimming cap",
+    "life jacket",
+    "lifejacket",
+}
 
 
 def map_label_to_ppe(raw_label: str) -> Optional[Tuple[str, Literal["compliant", "violation"]]]:
     """Map YOLO class names (compliant or violation variants) to Safety Vision PPE classes."""
     text = raw_label.strip().lower()
-    is_violation = bool(VIOLATION_PREFIX_RE.search(text))
-    cleaned = VIOLATION_PREFIX_RE.sub("", text)
+    if not text or text in NON_PPE_EXCLUSIONS:
+        return None
+    normalized = re.sub(r"[_\-]+", " ", text).strip()
+    if normalized in NON_PPE_EXCLUSIONS:
+        return None
+
+    is_violation = bool(VIOLATION_RE.search(text))
+    cleaned = re.sub(
+        r"\b(no|without|missing|non|not wearing|bare)\b", " ", normalized
+    ).strip()
+    cleaned = re.sub(r"\s+", " ", cleaned)
     status: Literal["compliant", "violation"] = "violation" if is_violation else "compliant"
 
-    if any(k in cleaned for k in ("hardhat", "hard hat", "helmet", "cap")):
+    if any(k in cleaned for k in ("hardhat", "hard hat", "helmet", "safety cap", "bump cap")):
         return ("Hardhat", status)
-    if any(k in cleaned for k in ("vest", "high-vis", "highvis", "hi-vis", "hivis", "jacket")):
+    if cleaned == "head" and is_violation:
+        return ("Hardhat", "violation")
+    if any(
+        k in cleaned
+        for k in (
+            "vest",
+            "high vis",
+            "highvis",
+            "hi vis",
+            "hivis",
+            "reflective jacket",
+            "safety jacket",
+            "fluorescent",
+        )
+    ):
         return ("High-Vis Vest", status)
-    if any(k in cleaned for k in ("goggle", "glass", "eyewear", "visor", "shield")):
+    if any(
+        k in cleaned
+        for k in (
+            "goggle",
+            "safety glass",
+            "protective glass",
+            "eyewear",
+            "eye protection",
+            "face shield",
+            "welding shield",
+            "visor",
+        )
+    ):
         return ("Safety Goggles", status)
-    if "glove" in cleaned:
+    if any(k in cleaned for k in ("glove", "hand protection")):
         return ("Gloves", status)
-    if any(k in cleaned for k in ("boot", "shoe", "footwear")):
+    if any(
+        k in cleaned
+        for k in (
+            "boot",
+            "safety shoe",
+            "steel toe",
+            "work shoe",
+            "protective shoe",
+            "footwear",
+        )
+    ):
         return ("Safety Boots", status)
-    if any(k in cleaned for k in ("respirator", "mask")):
+    if any(
+        k in cleaned
+        for k in ("respirator", "face mask", "dust mask", "safety mask", "n95", "kn95", "mask")
+    ):
         return ("Respirator", status)
     return None
+
+
+def inspect_model_classes(model: YOLO) -> Tuple[List[str], bool]:
+    raw_names = getattr(model, "names", None) or {}
+    if isinstance(raw_names, dict):
+        ordered: List[str] = [str(raw_names[k]) for k in sorted(raw_names.keys())]
+    elif isinstance(raw_names, (list, tuple)):
+        ordered = [str(n) for n in raw_names]
+    else:
+        ordered = []
+    has_ppe = any(map_label_to_ppe(label) is not None for label in ordered)
+    return ordered, has_ppe
 
 
 def verify_api_key(authorization: Optional[str], x_api_key: Optional[str]) -> None:
@@ -118,12 +202,35 @@ def decode_frame_image(data_b64: str) -> Image.Image:
 
 
 @app.get("/health")
-def health():
-    return {
+def health(details: bool = Query(default=False)):
+    info: Dict[str, object] = {
         "status": "ok",
+        "modelFile": os.path.basename(MODEL_PATH),
         "modelPathExists": os.path.isfile(MODEL_PATH),
+        "availableModels": (
+            sorted(f for f in os.listdir("/app/models") if f.endswith(".pt"))
+            if os.path.isdir("/app/models")
+            else []
+        ),
         "authEnabled": bool(EXPECTED_API_KEY),
+        "modelLoaded": _model is not None,
     }
+    if details and os.path.isfile(MODEL_PATH):
+        try:
+            model = get_model()
+            classes, has_ppe = inspect_model_classes(model)
+            info["modelLoaded"] = True
+            info["classCount"] = len(classes)
+            info["hasPpeClasses"] = has_ppe
+            info["modelClasses"] = classes[:100]
+        except Exception as exc:
+            info["loadError"] = str(exc)[:240]
+    elif _model is not None:
+        classes, has_ppe = inspect_model_classes(_model)
+        info["classCount"] = len(classes)
+        info["hasPpeClasses"] = has_ppe
+        info["modelClasses"] = classes[:100]
+    return info
 
 
 @app.post("/predict")
@@ -139,8 +246,16 @@ def predict(
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
+    model_classes, has_ppe_classes = inspect_model_classes(model)
     detections: List[DetectionItem] = []
     conf_thresh = max(0.05, min(1.0, float(req.minConfidence)))
+    scan_conf = min(conf_thresh, 0.25)
+
+    raw_detection_count = 0
+    below_threshold_count = 0
+    max_ppe_conf = 0.0
+    unmapped_labels: List[str] = []
+    seen_unmapped = set()
 
     for frame in req.frames[:MAX_FRAMES]:
         img = decode_frame_image(frame.dataBase64)
@@ -148,7 +263,7 @@ def predict(
         if width <= 0 or height <= 0:
             continue
 
-        results = model.predict(source=img, conf=conf_thresh, verbose=False)
+        results = model.predict(source=img, conf=scan_conf, verbose=False)
         for res in results:
             boxes = res.boxes
             if boxes is None:
@@ -159,12 +274,23 @@ def predict(
             cls_list = boxes.cls.cpu().tolist()
 
             for idx, (xyxy, conf, cls_id) in enumerate(zip(xyxy_list, conf_list, cls_list)):
+                raw_detection_count += 1
+                conf_val = float(conf)
                 raw_label = str(names.get(int(cls_id), f"class_{int(cls_id)}"))
                 mapped = map_label_to_ppe(raw_label)
                 if not mapped:
+                    if raw_label not in seen_unmapped and len(unmapped_labels) < 20:
+                        seen_unmapped.add(raw_label)
+                        unmapped_labels.append(raw_label)
                     continue
-                ppe_type, status = mapped
 
+                if conf_val > max_ppe_conf:
+                    max_ppe_conf = conf_val
+                if conf_val < conf_thresh:
+                    below_threshold_count += 1
+                    continue
+
+                ppe_type, status = mapped
                 x1, y1, x2, y2 = xyxy
                 bx = max(0.0, min(0.985, x1 / width))
                 by = max(0.0, min(0.985, y1 / height))
@@ -175,7 +301,7 @@ def predict(
                     DetectionItem(
                         ppeType=ppe_type,
                         status=status,
-                        confidence=round(float(conf), 2),
+                        confidence=round(conf_val, 2),
                         subject=f"Worker #{idx + 1}",
                         notes=(
                             f"Missing {ppe_type} detected ({raw_label})."
@@ -191,9 +317,39 @@ def predict(
                 )
 
     violations = sum(1 for d in detections if d.status == "violation")
-    summary = (
-        f"YOLO 26 inspection complete across {len(req.frames)} frame(s): "
-        f"{len(detections)} detection(s) ≥{int(round(conf_thresh * 100))}% "
-        f"({violations} violation(s))."
-    )
-    return {"summary": summary, "detections": [d.model_dump() for d in detections]}
+    thresh_pct = int(round(conf_thresh * 100))
+
+    if not has_ppe_classes:
+        sample = ", ".join(model_classes[:8]) or "none"
+        summary = (
+            f"Uploaded {os.path.basename(MODEL_PATH)} has no PPE classes ({len(model_classes)} general class(es), "
+            f"e.g. {sample}). Upload PPE-trained weights (hardhat, vest, goggles, gloves, boots, mask) "
+            f"or enable GEMINI_API_KEY fallback."
+        )
+    elif len(detections) == 0 and below_threshold_count > 0:
+        summary = (
+            f"YOLO 26 found {below_threshold_count} PPE detection(s) below the {thresh_pct}% threshold "
+            f"(highest: {int(round(max_ppe_conf * 100))}%). None qualified ≥{thresh_pct}%."
+        )
+    elif len(detections) == 0 and unmapped_labels:
+        summary = (
+            f"YOLO 26 detected {raw_detection_count} object(s) with unmapped labels "
+            f"({', '.join(unmapped_labels[:6])}) and 0 PPE detections ≥{thresh_pct}%."
+        )
+    else:
+        summary = (
+            f"YOLO 26 inspection complete across {len(req.frames)} frame(s): "
+            f"{len(detections)} detection(s) ≥{thresh_pct}% ({violations} violation(s))."
+        )
+
+    return {
+        "summary": summary,
+        "detections": [d.model_dump() for d in detections],
+        "modelFile": os.path.basename(MODEL_PATH),
+        "hasPpeClasses": has_ppe_classes,
+        "classCount": len(model_classes),
+        "modelClasses": model_classes[:30],
+        "rawDetectionCount": raw_detection_count,
+        "belowThresholdCount": below_threshold_count,
+        "unmappedLabels": unmapped_labels,
+    }

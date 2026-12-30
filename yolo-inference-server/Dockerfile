@@ -3,7 +3,6 @@ FROM python:3.11-slim
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PORT=8080 \
-    YOLO_MODEL_PATH=/app/models/yolo26n.pt \
     YOLO_CONFIG_DIR=/tmp/Ultralytics
 
 WORKDIR /app

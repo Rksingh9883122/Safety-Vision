@@ -41,11 +41,11 @@ jobs:
       - name: Check model weights presence
         id: weights
         run: |
-          if [ -f "yolo-inference-server/models/yolo26n.pt" ]; then
+          if [ -f "yolo-inference-server/models/best.pt" ] || [ -f "yolo-inference-server/models/yolo26n.pt" ]; then
             echo "present=true" >> "$GITHUB_OUTPUT"
           else
             echo "present=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::yolo-inference-server/models/yolo26n.pt not found — skipping Cloud Run deploy until weights are added."
+            echo "::notice::No best.pt or yolo26n.pt found in yolo-inference-server/models/ — skipping Cloud Run deploy until weights are added."
           fi
 
   deploy-yolo:

@@ -630,6 +630,7 @@ async function createServer() {
       // 1. Primary path: External YOLO 26 inference microservice (when configured server-side)
       const rawYoloUrl = (process.env.YOLO_INFERENCE_URL || '').trim();
       let yoloAttempted = false;
+      let yoloFallbackReason: string | null = null;
       if (rawYoloUrl) {
         let parsedYoloUrl: URL | null = null;
         try {
@@ -674,6 +675,10 @@ async function createServer() {
                 summary?: string;
                 detections?: RawPrediction[];
                 predictions?: RawPrediction[];
+                hasPpeClasses?: boolean;
+                modelClasses?: string[];
+                unmappedLabels?: string[];
+                belowThresholdCount?: number;
               };
               const yoloList = Array.isArray(yoloJson.detections)
                 ? yoloJson.detections
@@ -681,21 +686,30 @@ async function createServer() {
                   ? yoloJson.predictions
                   : null;
               if (yoloList) {
-                const normalized = normalizeDetections(yoloList);
-                res.json({
-                  summary:
-                    typeof yoloJson.summary === 'string' && yoloJson.summary.trim()
-                      ? yoloJson.summary.slice(0, 500)
-                      : `PPE inspection complete via ${modelName || 'YOLO 26'} (${normalized.predictions.length} detections ≥70%).`,
-                  engine: 'yolo_external',
-                  ...normalized,
-                });
-                return;
+                const missingPpeClasses = yoloJson.hasPpeClasses === false;
+                if (missingPpeClasses && process.env.GEMINI_API_KEY) {
+                  yoloFallbackReason =
+                    'Note: Connected YOLO weights contain no PPE classes (e.g., general COCO model), so cloud vision fallback ran instead.';
+                  console.warn(yoloFallbackReason);
+                } else {
+                  const normalized = normalizeDetections(yoloList);
+                  res.json({
+                    summary:
+                      typeof yoloJson.summary === 'string' && yoloJson.summary.trim()
+                        ? yoloJson.summary.slice(0, 500)
+                        : `PPE inspection complete via ${modelName || 'YOLO 26'} (${normalized.predictions.length} detections ≥70%).`,
+                    engine: 'yolo_external',
+                    ...normalized,
+                  });
+                  return;
+                }
               }
             }
-            console.warn(
-              `External YOLO inference returned HTTP ${yoloRes.status}; falling back to cloud vision.`
-            );
+            if (!yoloFallbackReason) {
+              console.warn(
+                `External YOLO inference returned HTTP ${yoloRes.status}; falling back to cloud vision.`
+              );
+            }
           } catch (yoloErr) {
             console.warn(
               'External YOLO inference unavailable; falling back to cloud vision:',
@@ -882,9 +896,12 @@ Active model context: ${modelName || 'SafetyVision-PPE'}.`,
         }
       }
 
-      const combinedSummary =
+      const baseSummary =
         summaries.find((s) => s.length > 0) ||
         `PPE inspection complete (${normalized.predictions.length} detections ≥70%).`;
+      const combinedSummary = yoloFallbackReason
+        ? `${baseSummary} ${yoloFallbackReason}`
+        : baseSummary;
 
       res.json({
         summary: combinedSummary,
