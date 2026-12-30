@@ -1,18 +1,26 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Camera,
   CheckCircle2,
   Cpu,
+  Eye,
+  HardDrive,
   Mail,
   Plus,
   Send,
-  ShieldAlert,
   Trash2,
   Upload,
   Users,
   X,
 } from 'lucide-react';
+import { signInWithGoogleAndDrive } from '../firebase';
+import {
+  connectIntelsenseGoogleDrive,
+  getIntelsenseDriveStatus,
+} from '../services/driveService';
 import {
   AdminCommunication,
+  CameraStream,
   CommunicationStatus,
   Company,
   INTELSENSE_SUPPORT_EMAIL,
@@ -27,6 +35,7 @@ interface IntelsenseAdminConsoleProps {
   adminEmail: string;
   weights: ModelWeight[];
   companies: Company[];
+  cameras: CameraStream[];
   communications: AdminCommunication[];
   onAddWeight: (params: {
     name: string;
@@ -50,27 +59,36 @@ interface IntelsenseAdminConsoleProps {
     >
   ) => Promise<void>;
   onDeleteCompany: (companyId: string) => Promise<void>;
+  onUpdateCameraConfig: (
+    cameraId: string,
+    updates: { activeWeightId: string; requiredPpe: PpeType[] }
+  ) => Promise<void>;
   onReplyCommunication: (
     messageId: string,
     status: CommunicationStatus,
     adminReply: string
   ) => Promise<void>;
+  onInspectCompany?: (company: Company) => void;
 }
 
 export const IntelsenseAdminConsole: React.FC<IntelsenseAdminConsoleProps> = ({
   adminEmail,
   weights,
   companies,
+  cameras,
   communications,
   onAddWeight,
   onActivateWeight,
   onDeleteWeight,
   onUpdateCompany,
   onDeleteCompany,
+  onUpdateCameraConfig,
   onReplyCommunication,
+  onInspectCompany,
 }) => {
-  const [subTab, setSubTab] = useState<'weights' | 'companies' | 'comms'>('weights');
+  const [subTab, setSubTab] = useState<'weights' | 'streams' | 'companies' | 'comms'>('weights');
   const [showUploadModal, setShowUploadModal] = useState(false);
+  const [savingStreamId, setSavingStreamId] = useState<string | null>(null);
 
   // Weight upload form state
   const [wName, setWName] = useState('');
@@ -89,6 +107,46 @@ export const IntelsenseAdminConsole: React.FC<IntelsenseAdminConsoleProps> = ({
   // Reply state
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
   const [savingCompanyId, setSavingCompanyId] = useState<string | null>(null);
+
+  // Intelsense Google Drive Mirror state (Intelsense Admin only)
+  const [driveMirrorStatus, setDriveMirrorStatus] = useState<{
+    googleDriveMirrored: boolean;
+    connectedBy: string | null;
+  }>({ googleDriveMirrored: false, connectedBy: null });
+  const [linkingDrive, setLinkingDrive] = useState(false);
+  const [driveMirrorError, setDriveMirrorError] = useState('');
+
+  useEffect(() => {
+    getIntelsenseDriveStatus()
+      .then((status) => setDriveMirrorStatus(status))
+      .catch(() => {});
+  }, []);
+
+  const handleLinkIntelsenseGoogleDrive = async () => {
+    setDriveMirrorError('');
+    setLinkingDrive(true);
+    try {
+      const { accessToken, user } = await signInWithGoogleAndDrive();
+      if (!accessToken) {
+        setDriveMirrorError('Google Drive permission was not granted.');
+        return;
+      }
+      const res = await connectIntelsenseGoogleDrive(
+        accessToken,
+        user.email || adminEmail
+      );
+      setDriveMirrorStatus({
+        googleDriveMirrored: res.connected,
+        connectedBy: res.connectedBy,
+      });
+    } catch (err) {
+      setDriveMirrorError(
+        err instanceof Error ? err.message : 'Unable to link Intelsense Google Drive.'
+      );
+    } finally {
+      setLinkingDrive(false);
+    }
+  };
 
   const activeWeight = useMemo(
     () => weights.find((w) => w.isActive) || weights[0] || null,
@@ -170,6 +228,28 @@ export const IntelsenseAdminConsole: React.FC<IntelsenseAdminConsoleProps> = ({
                 {INTELSENSE_SUPPORT_EMAIL}
               </a>
             </p>
+            <div className="mt-2 flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                disabled={linkingDrive}
+                onClick={handleLinkIntelsenseGoogleDrive}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold rounded-md border transition-colors ${
+                  driveMirrorStatus.googleDriveMirrored
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100'
+                    : 'bg-blue-50 border-blue-200 text-[#072B7A] hover:bg-blue-100'
+                }`}
+              >
+                <HardDrive className="w-3.5 h-3.5" />
+                {linkingDrive
+                  ? 'Linking Google Drive...'
+                  : driveMirrorStatus.googleDriveMirrored
+                    ? `Intelsense Google Drive Synced (${driveMirrorStatus.connectedBy || adminEmail})`
+                    : 'Link Intelsense Google Drive Mirror'}
+              </button>
+              {driveMirrorError && (
+                <span className="text-[11px] text-red-600">{driveMirrorError}</span>
+              )}
+            </div>
           </div>
         </div>
 
@@ -188,6 +268,18 @@ export const IntelsenseAdminConsole: React.FC<IntelsenseAdminConsoleProps> = ({
           </button>
           <button
             type="button"
+            onClick={() => setSubTab('streams')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+              subTab === 'streams'
+                ? 'bg-white text-slate-900 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <Camera className="w-3.5 h-3.5" />
+            Stream PPE ({cameras.length})
+          </button>
+          <button
+            type="button"
             onClick={() => setSubTab('companies')}
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
               subTab === 'companies'
@@ -196,7 +288,7 @@ export const IntelsenseAdminConsole: React.FC<IntelsenseAdminConsoleProps> = ({
             }`}
           >
             <Users className="w-3.5 h-3.5" />
-            Company Admins ({companies.length})
+            Companies ({companies.length})
           </button>
           <button
             type="button"
@@ -212,6 +304,120 @@ export const IntelsenseAdminConsole: React.FC<IntelsenseAdminConsoleProps> = ({
           </button>
         </div>
       </div>
+
+      {/* TAB: STREAM MODEL & PPE BIFURCATION GOVERNANCE (INTELSENSE ADMIN ONLY) */}
+      {subTab === 'streams' && (
+        <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+          <div className="pb-4 border-b border-slate-100">
+            <h3 className="text-base font-semibold text-slate-900">
+              RTSP Stream Detection Model &amp; PPE Bifurcation Control
+            </h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Assign the detection model weights and required PPE bifurcation classes for each connected workplace stream.
+            </p>
+          </div>
+
+          {cameras.length === 0 ? (
+            <p className="text-sm text-slate-500 py-8 text-center">
+              No company RTSP camera streams connected yet.
+            </p>
+          ) : (
+            <div className="space-y-4">
+              {cameras.map((cam) => {
+                const isBusy = savingStreamId === cam.cameraId;
+                const companyObj = companies.find((c) => c.companyId === cam.companyId);
+                return (
+                  <div
+                    key={cam.cameraId}
+                    className="p-4 border border-slate-200 rounded-xl space-y-3"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div>
+                        <p className="text-sm font-semibold text-slate-900">
+                          {cam.locationName}
+                        </p>
+                        <p className="text-xs text-slate-500">
+                          {[companyObj?.companyName, cam.workplace, cam.zone]
+                            .filter(Boolean)
+                            .join(' · ') || cam.rtspUrl}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <label className="text-[11px] font-medium text-slate-600">
+                          Detection Model:
+                        </label>
+                        <select
+                          disabled={isBusy}
+                          value={cam.activeWeightId}
+                          onChange={async (e) => {
+                            setSavingStreamId(cam.cameraId);
+                            try {
+                              await onUpdateCameraConfig(cam.cameraId, {
+                                activeWeightId: e.target.value,
+                                requiredPpe: cam.requiredPpe,
+                              });
+                            } finally {
+                              setSavingStreamId(null);
+                            }
+                          }}
+                          className="px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
+                        >
+                          {weights.map((w) => (
+                            <option key={w.weightId} value={w.weightId}>
+                              {w.name} v{w.version} {w.isActive ? '(Active)' : ''}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    <div>
+                      <span className="block text-[11px] font-medium text-slate-600 mb-1.5">
+                        Required PPE Bifurcation Classes
+                      </span>
+                      <div className="flex flex-wrap gap-2">
+                        {PPE_TYPES.map((ppe) => {
+                          const active = cam.requiredPpe.includes(ppe);
+                          return (
+                            <button
+                              key={ppe}
+                              type="button"
+                              disabled={isBusy || (active && cam.requiredPpe.length <= 1)}
+                              onClick={async () => {
+                                const nextPpe = active
+                                  ? cam.requiredPpe.filter((x) => x !== ppe)
+                                  : [...cam.requiredPpe, ppe];
+                                if (nextPpe.length === 0) return;
+                                setSavingStreamId(cam.cameraId);
+                                try {
+                                  await onUpdateCameraConfig(cam.cameraId, {
+                                    activeWeightId: cam.activeWeightId,
+                                    requiredPpe: nextPpe,
+                                  });
+                                } finally {
+                                  setSavingStreamId(null);
+                                }
+                              }}
+                              className={`px-2.5 py-1 text-xs font-medium rounded-lg border transition-colors ${
+                                active
+                                  ? 'bg-blue-50 border-[#0B4DD8] text-[#072B7A]'
+                                  : 'bg-white border-slate-200 text-slate-500 hover:bg-slate-50'
+                              }`}
+                            >
+                              {ppe}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* TAB 1: MODEL WEIGHTS & PERFORMANCE */}
       {subTab === 'weights' && (
@@ -424,27 +630,51 @@ export const IntelsenseAdminConsole: React.FC<IntelsenseAdminConsoleProps> = ({
                 <thead>
                   <tr className="border-b border-slate-100 text-[11px] font-medium text-slate-500 bg-slate-50/70">
                     <th className="py-2.5 px-4">Company &amp; Admin</th>
-                    <th className="py-2.5 px-4">Voluntary Consent</th>
+                    <th className="py-2.5 px-4">Login Access</th>
                     <th className="py-2.5 px-4">Trial Window</th>
                     <th className="py-2.5 px-4 text-right">RTSP Quota</th>
                     <th className="py-2.5 px-4">Status</th>
-                    <th className="py-2.5 px-4 text-right">Access Controls</th>
+                    <th className="py-2.5 px-4 text-right">Governance Controls</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {companies.map((c) => {
                     const isBusy = savingCompanyId === c.companyId;
+                    const isDemoLink = c.companyId.startsWith('demo_');
                     return (
                       <tr key={c.companyId} className="hover:bg-slate-50/70">
                         <td className="py-3 px-4">
-                          <div className="font-semibold text-slate-900">{c.companyName}</div>
-                          <div className="text-[11px] text-slate-500">
-                            {c.adminName} · <span className="font-mono">{c.ownerEmail}</span>
+                          <div className="font-semibold text-slate-900">
+                            {c.companyName}
+                            {c.businessType && (
+                              <span className="ml-2 text-[11px] font-normal text-[#0B4DD8]">
+                                · {c.businessType}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                            <span className="font-mono">{c.companyEmail || c.ownerEmail}</span>
+                            {c.companyWebsite && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <a
+                                  href={c.companyWebsite}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="text-[#0B4DD8] hover:underline"
+                                >
+                                  {c.companyWebsite.replace(/^https?:\/\//i, '')}
+                                </a>
+                              </>
+                            )}
                           </div>
                         </td>
-                        <td className="py-3 px-4 text-slate-700">
-                          {c.voluntaryConsent ? 'Confirmed (Own Will)' : 'Pending'}
+                        <td className="py-3 px-4 text-slate-700 whitespace-nowrap">
+                          <span className="font-medium text-slate-800">
+                            {isDemoLink ? '7-Day Demo Link' : 'Google Account'}
+                          </span>
                           <div className="text-[11px] font-mono text-slate-400">
+                            {c.voluntaryConsent ? 'Consent verified' : 'Pending'} ·{' '}
                             {new Date(c.consentAcceptedAt).toLocaleDateString()}
                           </div>
                         </td>
@@ -472,6 +702,16 @@ export const IntelsenseAdminConsole: React.FC<IntelsenseAdminConsoleProps> = ({
                         </td>
                         <td className="py-3 px-4 text-right whitespace-nowrap">
                           <div className="inline-flex items-center gap-1.5">
+                            {onInspectCompany && (
+                              <button
+                                type="button"
+                                onClick={() => onInspectCompany(c)}
+                                className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-[#0B4DD8] bg-blue-50 hover:bg-blue-100 rounded"
+                              >
+                                <Eye className="w-3 h-3" />
+                                Manage Workspace
+                              </button>
+                            )}
                             <button
                               type="button"
                               disabled={isBusy}

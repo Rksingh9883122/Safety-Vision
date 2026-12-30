@@ -7,6 +7,7 @@ import {
   Plus,
   ScanEye,
   ShieldAlert,
+  SlidersHorizontal,
   Trash2,
   X,
 } from 'lucide-react';
@@ -26,12 +27,17 @@ interface RtspMonitorGridProps {
   weights: ModelWeight[];
   isAdmin: boolean;
   onAddCamera: (params: {
+    workplace: string;
+    zone: string;
     locationName: string;
     rtspUrl: string;
-    requiredPpe: PpeType[];
-    feedImageKey: string;
-    activeWeightId: string;
+    requiredPpe?: PpeType[];
+    activeWeightId?: string;
   }) => Promise<void>;
+  onUpdateCameraConfig?: (
+    cameraId: string,
+    updates: { activeWeightId: string; requiredPpe: PpeType[] }
+  ) => Promise<void>;
   onToggleStream: (cam: CameraStream) => Promise<void>;
   onRunInspection: (
     cam: CameraStream,
@@ -47,22 +53,34 @@ export const RtspMonitorGrid: React.FC<RtspMonitorGridProps> = ({
   weights,
   isAdmin,
   onAddCamera,
+  onUpdateCameraConfig,
   onToggleStream,
   onRunInspection,
   onDeleteCamera,
 }) => {
   const [showAddModal, setShowAddModal] = useState(false);
+  const [workplace, setWorkplace] = useState('');
+  const [zone, setZone] = useState('');
   const [locationName, setLocationName] = useState('');
   const [rtspUrl, setRtspUrl] = useState('rtsp://edge-gw.factory.local:554/stream');
-  const [feedImageKey, setFeedImageKey] = useState('assembly_floor');
+
+  // Intelsense-Admin-only model & PPE selection state
+  const activeDefaultWeight = weights.find((w) => w.isActive) || weights[0];
   const [selectedPpe, setSelectedPpe] = useState<PpeType[]>([
     'Hardhat',
     'High-Vis Vest',
     'Safety Goggles',
   ]);
   const [selectedWeightId, setSelectedWeightId] = useState<string>(
-    weights.find((w) => w.isActive)?.weightId || weights[0]?.weightId || 'weight_yolov8_ppe_v4'
+    activeDefaultWeight?.weightId || 'weight_yolov8_ppe_v4'
   );
+
+  // Intelsense-Admin-only edit modal for existing stream model & PPE bifurcation
+  const [editingCam, setEditingCam] = useState<CameraStream | null>(null);
+  const [editWeightId, setEditWeightId] = useState<string>('');
+  const [editPpe, setEditPpe] = useState<PpeType[]>([]);
+  const [savingConfig, setSavingConfig] = useState(false);
+
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [scanningCamId, setScanningCamId] = useState<string | null>(null);
@@ -77,34 +95,76 @@ export const RtspMonitorGrid: React.FC<RtspMonitorGridProps> = ({
     );
   };
 
+  const handleToggleEditPpe = (ppe: PpeType) => {
+    setEditPpe((prev) =>
+      prev.includes(ppe) ? prev.filter((item) => item !== ppe) : [...prev, ppe]
+    );
+  };
+
+  const openEditConfig = (cam: CameraStream) => {
+    setEditingCam(cam);
+    setEditWeightId(
+      cam.activeWeightId || activeDefaultWeight?.weightId || 'weight_yolov8_ppe_v4'
+    );
+    setEditPpe(cam.requiredPpe.length > 0 ? [...cam.requiredPpe] : ['Hardhat', 'High-Vis Vest']);
+  };
+
+  const handleSaveAdminConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingCam || !onUpdateCameraConfig || editPpe.length === 0) return;
+    setSavingConfig(true);
+    try {
+      await onUpdateCameraConfig(editingCam.cameraId, {
+        activeWeightId: editWeightId,
+        requiredPpe: editPpe,
+      });
+      setEditingCam(null);
+    } finally {
+      setSavingConfig(false);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
+    if (!workplace.trim()) {
+      setErrorMsg('Enter your workplace name.');
+      return;
+    }
+    if (!zone.trim()) {
+      setErrorMsg('Enter the zone name.');
+      return;
+    }
     if (!locationName.trim()) {
-      setErrorMsg('Enter a location name.');
+      setErrorMsg('Enter the location label.');
       return;
     }
     if (!/^rtsps?:\/\/.+/i.test(rtspUrl.trim())) {
       setErrorMsg('RTSP stream URL must start with rtsp:// or rtsps://.');
       return;
     }
-    if (selectedPpe.length === 0) {
-      setErrorMsg('Select at least one required PPE item.');
+    if (isAdmin && selectedPpe.length === 0) {
+      setErrorMsg('Select at least one required PPE class.');
       return;
     }
 
     setSubmitting(true);
     try {
       await onAddCamera({
+        workplace: workplace.trim(),
+        zone: zone.trim(),
         locationName: locationName.trim(),
         rtspUrl: rtspUrl.trim(),
-        requiredPpe: selectedPpe,
-        feedImageKey,
-        activeWeightId:
-          selectedWeightId ||
-          weights.find((w) => w.isActive)?.weightId ||
-          'weight_yolov8_ppe_v4',
+        ...(isAdmin
+          ? {
+              requiredPpe: selectedPpe,
+              activeWeightId:
+                selectedWeightId || activeDefaultWeight?.weightId || 'weight_yolov8_ppe_v4',
+            }
+          : {}),
       });
+      setWorkplace('');
+      setZone('');
       setLocationName('');
       setShowAddModal(false);
     } catch (err) {
@@ -165,7 +225,7 @@ export const RtspMonitorGrid: React.FC<RtspMonitorGridProps> = ({
             No RTSP Camera Streams Connected
           </h3>
           <p className="mt-1 text-sm text-slate-500 max-w-md mx-auto">
-            Add up to {maxCameras} location RTSP streams to monitor live PPE status and generate bifurcated compliance analytics.
+            Add up to {maxCameras} workplace RTSP streams with zone and location details to monitor live PPE compliance.
           </p>
           <button
             type="button"
@@ -245,14 +305,21 @@ export const RtspMonitorGrid: React.FC<RtspMonitorGridProps> = ({
                       )}
                       {isOnline ? 'LIVE RTSP' : cam.streamStatus.toUpperCase()} · {cam.fps} FPS
                     </span>
-                    <span className="bg-slate-950/75 px-2 py-1 rounded truncate max-w-[50%]">
-                      {weight ? `${weight.name} v${weight.version}` : 'YOLOv8x-PPE'}
-                    </span>
+                    {isAdmin && (
+                      <span className="bg-slate-950/75 px-2 py-1 rounded truncate max-w-[50%]">
+                        {weight ? `${weight.name} v${weight.version}` : 'YOLOv8x-PPE'}
+                      </span>
+                    )}
                   </div>
 
                   {/* Bottom Overlay Title + Intelsense Hologram */}
                   <div className="absolute bottom-3 left-3 right-3 flex items-end justify-between gap-2">
                     <div className="min-w-0">
+                      {(cam.workplace || cam.zone) && (
+                        <p className="text-[11px] text-blue-200 truncate">
+                          {[cam.workplace, cam.zone].filter(Boolean).join(' · ')}
+                        </p>
+                      )}
                       <h3 className="text-sm font-semibold text-white truncate">
                         {cam.locationName}
                       </h3>
@@ -309,6 +376,16 @@ export const RtspMonitorGrid: React.FC<RtspMonitorGridProps> = ({
                     </div>
 
                     <div className="flex items-center gap-1.5">
+                      {isAdmin && onUpdateCameraConfig && (
+                        <button
+                          type="button"
+                          onClick={() => openEditConfig(cam)}
+                          title="Configure Detection Model & PPE Bifurcation (Intelsense Admin)"
+                          className="p-2 text-[#0B4DD8] hover:bg-blue-50 rounded-md transition-colors"
+                        >
+                          <SlidersHorizontal className="w-4 h-4" />
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => onToggleStream(cam)}
@@ -334,7 +411,7 @@ export const RtspMonitorGrid: React.FC<RtspMonitorGridProps> = ({
         </div>
       )}
 
-      {/* Add Camera Modal */}
+      {/* Add RTSP Camera Stream Modal */}
       {showAddModal && (
         <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
           <div className="bg-white border border-slate-200 rounded-xl max-w-lg w-full p-6 space-y-5">
@@ -357,9 +434,39 @@ export const RtspMonitorGrid: React.FC<RtspMonitorGridProps> = ({
             </div>
 
             <form onSubmit={handleSubmit} className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Workplace
+                  </label>
+                  <input
+                    type="text"
+                    value={workplace}
+                    onChange={(e) => setWorkplace(e.target.value)}
+                    placeholder="Plant 1 · Main Facility"
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus-visible:outline-2 focus-visible:outline-[#0B4DD8]"
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Zone
+                  </label>
+                  <input
+                    type="text"
+                    value={zone}
+                    onChange={(e) => setZone(e.target.value)}
+                    placeholder="Zone B · Production Floor"
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus-visible:outline-2 focus-visible:outline-[#0B4DD8]"
+                    required
+                  />
+                </div>
+              </div>
+
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Location Label
+                  Location
                 </label>
                 <input
                   type="text"
@@ -385,66 +492,56 @@ export const RtspMonitorGrid: React.FC<RtspMonitorGridProps> = ({
                 />
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Zone Feed Preview
-                  </label>
-                  <select
-                    value={feedImageKey}
-                    onChange={(e) => setFeedImageKey(e.target.value)}
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
-                  >
-                    {Object.entries(CCTV_FEED_PRESETS).map(([key, item]) => (
-                      <option key={key} value={key}>
-                        {item.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+              {/* Detection Model & PPE Bifurcation are strictly restricted to Intelsense Admin */}
+              {isAdmin ? (
+                <div className="pt-2 border-t border-slate-100 space-y-4">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      Detection Weights Model (Intelsense Admin Only)
+                    </label>
+                    <select
+                      value={selectedWeightId}
+                      onChange={(e) => setSelectedWeightId(e.target.value)}
+                      className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+                    >
+                      {weights.map((w) => (
+                        <option key={w.weightId} value={w.weightId}>
+                          {w.name} v{w.version} {w.isActive ? '(Active)' : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
 
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Detection Weights Model
-                  </label>
-                  <select
-                    value={selectedWeightId}
-                    onChange={(e) => setSelectedWeightId(e.target.value)}
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
-                  >
-                    {weights.map((w) => (
-                      <option key={w.weightId} value={w.weightId}>
-                        {w.name} v{w.version} {w.isActive ? '(Active)' : ''}
-                      </option>
-                    ))}
-                  </select>
+                  <div>
+                    <span className="block text-xs font-medium text-slate-700 mb-2">
+                      Required PPE Bifurcation Classes (Intelsense Admin Only)
+                    </span>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                      {PPE_TYPES.map((ppe) => {
+                        const checked = selectedPpe.includes(ppe);
+                        return (
+                          <button
+                            key={ppe}
+                            type="button"
+                            onClick={() => handleTogglePpe(ppe)}
+                            className={`px-2.5 py-2 text-xs font-medium rounded-lg border text-left transition-colors ${
+                              checked
+                                ? 'bg-blue-50 border-[#0B4DD8] text-[#072B7A]'
+                                : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                            }`}
+                          >
+                            {ppe}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
                 </div>
-              </div>
-
-              <div>
-                <span className="block text-xs font-medium text-slate-700 mb-2">
-                  Required PPE Bifurcation Classes
-                </span>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                  {PPE_TYPES.map((ppe) => {
-                    const checked = selectedPpe.includes(ppe);
-                    return (
-                      <button
-                        key={ppe}
-                        type="button"
-                        onClick={() => handleTogglePpe(ppe)}
-                        className={`px-2.5 py-2 text-xs font-medium rounded-lg border text-left transition-colors ${
-                          checked
-                            ? 'bg-blue-50 border-[#0B4DD8] text-[#072B7A]'
-                            : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
-                        }`}
-                      >
-                        {ppe}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
+              ) : (
+                <p className="text-[11px] text-slate-500 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
+                  Detection model weights and PPE bifurcation classes are automatically assigned and managed by Intelsense Admin.
+                </p>
+              )}
 
               {errorMsg && (
                 <p className="text-xs text-red-600 font-medium">{errorMsg}</p>
@@ -464,6 +561,94 @@ export const RtspMonitorGrid: React.FC<RtspMonitorGridProps> = ({
                   className="px-4 py-2 text-xs font-semibold text-white bg-[#0B4DD8] hover:bg-[#083CB0] rounded-lg transition-colors disabled:opacity-50"
                 >
                   {submitting ? 'Connecting Stream...' : 'Connect RTSP Stream'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Intelsense Admin Only: Edit Stream Detection Model & PPE Bifurcation Modal */}
+      {isAdmin && editingCam && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-xl max-w-lg w-full p-6 space-y-5">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-lg font-semibold text-slate-900">
+                  Configure Detection Model &amp; PPE Bifurcation
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {[editingCam.workplace, editingCam.zone, editingCam.locationName]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingCam(null)}
+                className="p-1.5 text-slate-500 hover:text-slate-800 rounded-lg"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveAdminConfig} className="space-y-4">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Detection Weights Model
+                </label>
+                <select
+                  value={editWeightId}
+                  onChange={(e) => setEditWeightId(e.target.value)}
+                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+                >
+                  {weights.map((w) => (
+                    <option key={w.weightId} value={w.weightId}>
+                      {w.name} v{w.version} {w.isActive ? '(Active)' : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <span className="block text-xs font-medium text-slate-700 mb-2">
+                  Required PPE Bifurcation Classes
+                </span>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  {PPE_TYPES.map((ppe) => {
+                    const checked = editPpe.includes(ppe);
+                    return (
+                      <button
+                        key={ppe}
+                        type="button"
+                        onClick={() => handleToggleEditPpe(ppe)}
+                        className={`px-2.5 py-2 text-xs font-medium rounded-lg border text-left transition-colors ${
+                          checked
+                            ? 'bg-blue-50 border-[#0B4DD8] text-[#072B7A]'
+                            : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                        }`}
+                      >
+                        {ppe}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="pt-2 flex items-center justify-end gap-3">
+                <button
+                  type="button"
+                  onClick={() => setEditingCam(null)}
+                  className="px-4 py-2 text-xs font-medium text-slate-600 hover:text-slate-900"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingConfig || editPpe.length === 0}
+                  className="px-4 py-2 text-xs font-semibold text-white bg-[#0B4DD8] hover:bg-[#083CB0] rounded-lg transition-colors disabled:opacity-50"
+                >
+                  {savingConfig ? 'Saving...' : 'Save Stream Configuration'}
                 </button>
               </div>
             </form>

@@ -68,11 +68,26 @@ export type CommunicationCategory =
 
 export type CommunicationStatus = 'open' | 'in_review' | 'resolved';
 
+export const COMPANY_BUSINESS_TYPES = [
+  'Manufacturing & Assembly',
+  'Construction & Infrastructure',
+  'Oil, Gas & Petrochemical',
+  'Logistics & Warehousing',
+  'Mining & Metals',
+  'Pharmaceuticals & Chemicals',
+  'Power & Utilities',
+  'Food & Beverage Processing',
+  'Other Industrial',
+] as const;
+
 export interface Company {
   companyId: string;
   ownerUid: string;
   ownerEmail: string;
   companyName: string;
+  companyEmail?: string;
+  companyWebsite?: string;
+  businessType?: string;
   adminName: string;
   loginMethod: 'google' | 'email_google';
   voluntaryConsent: boolean;
@@ -91,6 +106,8 @@ export interface CameraStream {
   cameraId: string;
   companyId: string;
   ownerUid: string;
+  workplace?: string;
+  zone?: string;
   locationName: string;
   rtspUrl: string;
   streamStatus: StreamStatus;

@@ -3,6 +3,7 @@ import {
   deleteDoc,
   doc,
   getDocs,
+  increment,
   limit,
   query,
   serverTimestamp,
@@ -66,6 +67,9 @@ export async function registerCompanyAdmin(params: {
   ownerUid: string;
   ownerEmail: string;
   companyName: string;
+  companyEmail: string;
+  companyWebsite: string;
+  businessType: string;
   adminName: string;
   trialDurationDays: number;
   voluntaryConsent: boolean;
@@ -81,12 +85,21 @@ export async function registerCompanyAdmin(params: {
   const now = new Date();
   const expires = new Date(now.getTime() + clampedDays * 24 * 60 * 60 * 1000);
 
+  const rawWebsite = params.companyWebsite.trim();
+  const normalizedWebsite =
+    rawWebsite && !/^https?:\/\//i.test(rawWebsite)
+      ? `https://${rawWebsite}`
+      : rawWebsite;
+
   const companyDoc: Company = {
     companyId,
     ownerUid: params.ownerUid,
     ownerEmail: clampString(params.ownerEmail, 200),
     companyName: clampString(params.companyName, 120),
-    adminName: clampString(params.adminName, 120),
+    companyEmail: clampString(params.companyEmail || params.ownerEmail, 200),
+    companyWebsite: clampString(normalizedWebsite, 200),
+    businessType: clampString(params.businessType, 80),
+    adminName: clampString(params.adminName || params.companyName, 120),
     loginMethod: 'google',
     voluntaryConsent: true,
     consentAcceptedAt: now.toISOString(),
@@ -253,6 +266,8 @@ export async function seedCompanyDemoData(
 
 export async function addCameraStream(params: {
   company: Company;
+  workplace: string;
+  zone: string;
   locationName: string;
   rtspUrl: string;
   requiredPpe: PpeType[];
@@ -271,13 +286,15 @@ export async function addCameraStream(params: {
     cameraId,
     companyId: params.company.companyId,
     ownerUid: params.company.ownerUid,
+    workplace: clampString(params.workplace, 120),
+    zone: clampString(params.zone, 120),
     locationName: clampString(params.locationName, 120),
     rtspUrl: clampString(params.rtspUrl, 300),
     streamStatus: 'online',
     ppeComplianceStatus: 'compliant',
-    requiredPpe: params.requiredPpe.length > 0 ? params.requiredPpe.slice(0, 8) : ['Hardhat'],
+    requiredPpe: params.requiredPpe.length > 0 ? params.requiredPpe.slice(0, 8) : ['Hardhat', 'High-Vis Vest'],
     activeWeightId: clampString(params.activeWeightId || 'weight_yolov8_ppe_v4', 128),
-    feedImageKey: clampString(params.feedImageKey, 120),
+    feedImageKey: clampString(params.feedImageKey || 'assembly_floor', 120),
     fps: 24,
     lastCheckedAt: new Date().toISOString(),
     createdAt: serverTimestamp(),
@@ -287,7 +304,7 @@ export async function addCameraStream(params: {
   const batch = writeBatch(db);
   batch.set(doc(db, 'cameras', cameraId), camDoc);
   batch.update(doc(db, 'companies', params.company.companyId), {
-    cameraCount: params.company.cameraCount + 1,
+    cameraCount: increment(1),
     updatedAt: serverTimestamp(),
   });
 
@@ -301,7 +318,19 @@ export async function addCameraStream(params: {
 
 export async function updateCameraStreamStatus(
   cameraId: string,
-  updates: Partial<Pick<CameraStream, 'streamStatus' | 'ppeComplianceStatus' | 'locationName' | 'rtspUrl' | 'activeWeightId'>>
+  updates: Partial<
+    Pick<
+      CameraStream,
+      | 'workplace'
+      | 'zone'
+      | 'streamStatus'
+      | 'ppeComplianceStatus'
+      | 'locationName'
+      | 'rtspUrl'
+      | 'activeWeightId'
+      | 'requiredPpe'
+    >
+  >
 ): Promise<void> {
   const path = `cameras/${cameraId}`;
   try {
@@ -315,11 +344,11 @@ export async function updateCameraStreamStatus(
   }
 }
 
-export async function removeCameraStream(camera: CameraStream, currentCount: number): Promise<void> {
+export async function removeCameraStream(camera: CameraStream, _currentCount: number): Promise<void> {
   const batch = writeBatch(db);
   batch.delete(doc(db, 'cameras', camera.cameraId));
   batch.update(doc(db, 'companies', camera.companyId), {
-    cameraCount: Math.max(0, currentCount - 1),
+    cameraCount: increment(-1),
     updatedAt: serverTimestamp(),
   });
   try {
@@ -428,12 +457,27 @@ export async function fetchObservationsForScope(
   }
 }
 
-export async function fetchModelWeights(): Promise<ModelWeight[]> {
+const MODEL_WEIGHTS_CACHE_TTL_MS = 60_000;
+let cachedModelWeights: { data: ModelWeight[]; expiresAt: number } | null = null;
+function invalidateModelWeightsCache(): void {
+  cachedModelWeights = null;
+}
+
+export async function fetchModelWeights(forceRefresh = false): Promise<ModelWeight[]> {
+  if (
+    !forceRefresh &&
+    cachedModelWeights &&
+    cachedModelWeights.expiresAt > Date.now()
+  ) {
+    return cachedModelWeights.data;
+  }
   const path = 'modelWeights';
   try {
     const q = query(collection(db, path), limit(50));
     const snap = await getDocs(q);
-    return snap.docs.map((d) => d.data() as ModelWeight);
+    const data = snap.docs.map((d) => d.data() as ModelWeight);
+    cachedModelWeights = { data, expiresAt: Date.now() + MODEL_WEIGHTS_CACHE_TTL_MS };
+    return data;
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, path);
   }
@@ -494,6 +538,10 @@ export async function ensureStarterModelWeights(uploaderEmail: string): Promise<
   }
   try {
     await batch.commit();
+    cachedModelWeights = {
+      data: starterWeights,
+      expiresAt: Date.now() + MODEL_WEIGHTS_CACHE_TTL_MS,
+    };
     return starterWeights;
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, 'modelWeights');
@@ -558,6 +606,7 @@ export async function addModelWeight(params: {
 
   try {
     await batch.commit();
+    invalidateModelWeightsCache();
     return weightDoc;
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, `modelWeights/${weightId}`);
@@ -577,6 +626,7 @@ export async function activateModelWeight(
   }
   try {
     await batch.commit();
+    invalidateModelWeightsCache();
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `modelWeights/${targetId}`);
   }
@@ -585,6 +635,7 @@ export async function activateModelWeight(
 export async function deleteModelWeight(weightId: string): Promise<void> {
   try {
     await deleteDoc(doc(db, 'modelWeights', weightId));
+    invalidateModelWeightsCache();
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `modelWeights/${weightId}`);
   }

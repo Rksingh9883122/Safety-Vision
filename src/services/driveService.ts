@@ -3,63 +3,26 @@ import { MAX_UPLOAD_BYTES } from '../types';
 export interface DriveUploadResult {
   driveFileId: string;
   driveWebViewLink: string;
+  storageTarget?: 'google_drive' | 'intelsense_drive';
 }
 
-export async function uploadMediaToGoogleDrive(params: {
+export async function uploadMediaToIntelsenseDrive(params: {
   file: File;
   companyId: string;
   expiresAtIso: string;
-  accessToken: string;
   onProgress?: (pct: number) => void;
 }): Promise<DriveUploadResult> {
   if (params.file.size > MAX_UPLOAD_BYTES) {
     throw new Error('File exceeds the 50 MB upload limit.');
   }
 
-  const metadata = {
-    name: `[SafetyVision-24h] ${params.file.name}`,
-    mimeType: params.file.type || 'application/octet-stream',
-    description: `Uploaded via Safety Vision for PPE prediction. Auto-delete scheduled after 1 day (${params.expiresAtIso}).`,
-    appProperties: {
-      safetyVisionApp: 'true',
-      companyId: params.companyId,
-      expiresAt: params.expiresAtIso,
-    },
-  };
-
-  // Step 1: Initiate resumable upload session (supports up to 50 MB cleanly)
-  const initRes = await fetch(
-    'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,webViewLink',
-    {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${params.accessToken}`,
-        'Content-Type': 'application/json; charset=UTF-8',
-        'X-Upload-Content-Type': params.file.type || 'application/octet-stream',
-        'X-Upload-Content-Length': String(params.file.size),
-      },
-      body: JSON.stringify(metadata),
-    }
-  );
-
-  if (initRes.status === 401) {
-    throw new Error('DRIVE_TOKEN_EXPIRED');
-  }
-  if (!initRes.ok) {
-    const errBody = await initRes.text();
-    throw new Error(`Google Drive upload initiation failed (${initRes.status}): ${errBody}`);
-  }
-
-  const uploadUrl = initRes.headers.get('Location');
-  if (!uploadUrl) {
-    throw new Error('Google Drive did not return a resumable upload location.');
-  }
-
-  // Step 2: Stream file bytes via XHR so we get real upload progress
-  const uploaded = await new Promise<{ id: string; webViewLink?: string }>((resolve, reject) => {
+  return new Promise<DriveUploadResult>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open('PUT', uploadUrl, true);
+    xhr.open('POST', '/api/intelsense-drive/upload', true);
     xhr.setRequestHeader('Content-Type', params.file.type || 'application/octet-stream');
+    xhr.setRequestHeader('X-File-Name', encodeURIComponent(params.file.name));
+    xhr.setRequestHeader('X-Company-Id', params.companyId);
+    xhr.setRequestHeader('X-Expires-At', params.expiresAtIso);
 
     xhr.upload.onprogress = (ev) => {
       if (ev.lengthComputable && params.onProgress) {
@@ -70,47 +33,74 @@ export async function uploadMediaToGoogleDrive(params: {
     xhr.onload = () => {
       if (xhr.status >= 200 && xhr.status < 300) {
         try {
-          resolve(JSON.parse(xhr.responseText));
+          const parsed = JSON.parse(xhr.responseText);
+          resolve({
+            driveFileId: parsed.driveFileId,
+            driveWebViewLink: parsed.driveWebViewLink,
+            storageTarget: parsed.storageTarget,
+          });
         } catch {
-          reject(new Error('Invalid JSON response from Google Drive upload.'));
+          reject(new Error('Invalid response from Intelsense Drive upload.'));
         }
-      } else if (xhr.status === 401) {
-        reject(new Error('DRIVE_TOKEN_EXPIRED'));
       } else {
-        reject(new Error(`Google Drive upload failed (${xhr.status}): ${xhr.responseText}`));
+        try {
+          const errJson = JSON.parse(xhr.responseText);
+          reject(new Error(errJson.error || `Upload failed (${xhr.status})`));
+        } catch {
+          if (xhr.status === 413) {
+            reject(
+              new Error(
+                'Video file exceeds the server gateway size limit. Try compressing or trimming the clip.'
+              )
+            );
+          } else {
+            reject(new Error(`Intelsense Drive upload failed (${xhr.status}).`));
+          }
+        }
       }
     };
 
-    xhr.onerror = () => reject(new Error('Network error during Google Drive upload.'));
+    xhr.onerror = () => reject(new Error('Network error while uploading to Intelsense Drive.'));
     xhr.send(params.file);
   });
-
-  return {
-    driveFileId: uploaded.id,
-    driveWebViewLink:
-      uploaded.webViewLink || `https://drive.google.com/file/d/${uploaded.id}/view`,
-  };
 }
 
-export async function deleteFileFromGoogleDrive(
-  driveFileId: string,
-  accessToken: string
-): Promise<void> {
-  const res = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(driveFileId)}`, {
-    method: 'DELETE',
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-    },
-  });
-
-  if (res.status === 401) {
-    throw new Error('DRIVE_TOKEN_EXPIRED');
-  }
-  // 404 means already deleted on Drive
+export async function deleteFileFromIntelsenseDrive(driveFileId: string): Promise<void> {
+  const res = await fetch(
+    `/api/intelsense-drive/files/${encodeURIComponent(driveFileId)}`,
+    { method: 'DELETE' }
+  );
   if (!res.ok && res.status !== 404) {
     const msg = await res.text();
-    throw new Error(`Failed to delete file from Google Drive (${res.status}): ${msg}`);
+    throw new Error(`Failed to remove file from Intelsense Drive (${res.status}): ${msg}`);
   }
+}
+
+export async function connectIntelsenseGoogleDrive(
+  accessToken: string,
+  email: string
+): Promise<{ connected: boolean; connectedBy: string }> {
+  const res = await fetch('/api/intelsense-drive/connect-google-drive', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ email }),
+  });
+  if (!res.ok) {
+    throw new Error('Unable to link Intelsense Google Drive.');
+  }
+  return res.json();
+}
+
+export async function getIntelsenseDriveStatus(): Promise<{
+  googleDriveMirrored: boolean;
+  connectedBy: string | null;
+}> {
+  const res = await fetch('/api/intelsense-drive/status');
+  if (!res.ok) return { googleDriveMirrored: false, connectedBy: null };
+  return res.json();
 }
 
 export interface FrameExtractionResult {
@@ -176,12 +166,16 @@ export async function extractFramesForPrediction(file: File): Promise<FrameExtra
 
       const duration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 4;
       const sampleFractions =
-        duration <= 2 ? [0.15, 0.5, 0.85] : [0.06, 0.24, 0.42, 0.6, 0.78, 0.94];
+        duration <= 2
+          ? [0.15, 0.5, 0.85]
+          : duration <= 5
+            ? [0.08, 0.36, 0.64, 0.92]
+            : [0.06, 0.28, 0.5, 0.72, 0.92];
       const frames: Array<{ mimeType: string; dataBase64: string; timestampSec: number }> = [];
       let previewDataUrl = '';
 
       const canvas = document.createElement('canvas');
-      const maxDim = 768;
+      const maxDim = 960;
       const vw = video.videoWidth || 960;
       const vh = video.videoHeight || 540;
       const scale = Math.max(vw, vh) > maxDim ? maxDim / Math.max(vw, vh) : 1;
@@ -193,16 +187,21 @@ export async function extractFramesForPrediction(file: File): Promise<FrameExtra
       for (const frac of sampleFractions) {
         const targetSec = Math.min(Math.max(0.05, duration * frac), Math.max(0.05, duration - 0.05));
         await new Promise<void>((resolve) => {
-          const onSeeked = () => {
-            video.removeEventListener('seeked', onSeeked);
+          let settled = false;
+          const finish = () => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(seekTimer);
+            video.removeEventListener('seeked', finish);
             resolve();
           };
-          video.addEventListener('seeked', onSeeked);
+          const seekTimer = setTimeout(finish, 5000);
+          video.addEventListener('seeked', finish);
           video.currentTime = targetSec;
         });
 
         ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-        const jpegDataUrl = canvas.toDataURL('image/jpeg', 0.82);
+        const jpegDataUrl = canvas.toDataURL('image/jpeg', 0.84);
         if (!previewDataUrl) previewDataUrl = jpegDataUrl;
         const base64 = jpegDataUrl.split(',')[1] || '';
         frames.push({

@@ -61,7 +61,8 @@ service cloud.firestore {
           'accessStatus', 'notes', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'companyId', 'ownerUid', 'ownerEmail', 'companyName', 'adminName',
+          'companyId', 'ownerUid', 'ownerEmail', 'companyName', 'companyEmail',
+          'companyWebsite', 'businessType', 'adminName',
           'loginMethod', 'voluntaryConsent', 'consentAcceptedAt',
           'trialDurationDays', 'trialExpiresAt', 'maxCameras', 'cameraCount',
           'accessStatus', 'notes', 'createdAt', 'updatedAt'
@@ -70,6 +71,9 @@ service cloud.firestore {
         && isValidId(data.ownerUid)
         && isValidEmail(data.ownerEmail)
         && data.companyName is string && data.companyName.size() >= 2 && data.companyName.size() <= 120
+        && (!('companyEmail' in data) || isValidEmail(data.companyEmail))
+        && (!('companyWebsite' in data) || (data.companyWebsite is string && data.companyWebsite.size() >= 3 && data.companyWebsite.size() <= 200))
+        && (!('businessType' in data) || (data.businessType is string && data.businessType.size() >= 2 && data.businessType.size() <= 80))
         && data.adminName is string && data.adminName.size() >= 2 && data.adminName.size() <= 120
         && data.loginMethod in ['google', 'email_google']
         && data.voluntaryConsent is bool
@@ -91,13 +95,15 @@ service cloud.firestore {
           'feedImageKey', 'fps', 'lastCheckedAt', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'cameraId', 'companyId', 'ownerUid', 'locationName', 'rtspUrl',
+          'cameraId', 'companyId', 'ownerUid', 'workplace', 'zone', 'locationName', 'rtspUrl',
           'streamStatus', 'ppeComplianceStatus', 'requiredPpe', 'activeWeightId',
           'feedImageKey', 'fps', 'lastCheckedAt', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.cameraId)
         && isValidId(data.companyId)
         && isValidId(data.ownerUid)
+        && (!('workplace' in data) || (data.workplace is string && data.workplace.size() >= 1 && data.workplace.size() <= 120))
+        && (!('zone' in data) || (data.zone is string && data.zone.size() >= 1 && data.zone.size() <= 120))
         && data.locationName is string && data.locationName.size() >= 2 && data.locationName.size() <= 120
         && data.rtspUrl is string && data.rtspUrl.size() >= 10 && data.rtspUrl.size() <= 300 && data.rtspUrl.matches('^rtsps?://.+')
         && data.streamStatus in ['online', 'offline', 'paused']
@@ -280,12 +286,14 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
-            'companyName', 'adminName', 'trialDurationDays', 'trialExpiresAt',
+            'companyName', 'companyEmail', 'companyWebsite', 'businessType',
+            'adminName', 'trialDurationDays', 'trialExpiresAt',
             'maxCameras', 'cameraCount', 'accessStatus', 'notes', 'updatedAt'
           ])) ||
           (isOwner(existing().ownerUid)
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'companyName', 'adminName', 'cameraCount', 'updatedAt'
+              'companyName', 'companyEmail', 'companyWebsite', 'businessType',
+              'adminName', 'cameraCount', 'updatedAt'
             ])
             && incoming().cameraCount >= 0
             && incoming().cameraCount <= existing().maxCameras
@@ -326,9 +334,8 @@ service cloud.firestore {
           isAdmin() || (
             isOwner(existing().ownerUid)
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'locationName', 'rtspUrl', 'streamStatus', 'ppeComplianceStatus',
-              'requiredPpe', 'activeWeightId', 'feedImageKey', 'fps',
-              'lastCheckedAt', 'updatedAt'
+              'workplace', 'zone', 'locationName', 'rtspUrl', 'streamStatus',
+              'ppeComplianceStatus', 'lastCheckedAt', 'updatedAt'
             ])
           )
         );

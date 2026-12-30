@@ -174,7 +174,7 @@ export const ObservationsTable: React.FC<ObservationsTableProps> = ({
                 <th className="py-2.5 px-4">PPE Class</th>
                 <th className="py-2.5 px-4">Status</th>
                 <th className="py-2.5 px-4 text-right">Confidence</th>
-                <th className="py-2.5 px-4">Weights Model</th>
+                {isAdmin && <th className="py-2.5 px-4">Weights Model</th>}
                 <th className="py-2.5 px-4 text-right">Evidence Downloads</th>
               </tr>
             </thead>
@@ -212,9 +212,11 @@ export const ObservationsTable: React.FC<ObservationsTableProps> = ({
                     <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
                       {Math.round(obs.confidence * 100)}%
                     </td>
-                    <td className="py-3 px-4 font-mono text-slate-500 whitespace-nowrap max-w-[160px] truncate">
-                      {obs.weightName}
-                    </td>
+                    {isAdmin && (
+                      <td className="py-3 px-4 font-mono text-slate-500 whitespace-nowrap max-w-[160px] truncate">
+                        {obs.weightName}
+                      </td>
+                    )}
                     <td className="py-3 px-4 text-right whitespace-nowrap">
                       <div className="inline-flex items-center gap-2">
                         <button
@@ -336,7 +338,8 @@ export const ObservationsTable: React.FC<ObservationsTableProps> = ({
 
               <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-slate-600">
                 <div className="font-mono tabular-nums">
-                  Subject: {activeObs.workerLabel} · Model: {activeObs.weightName} · Clip:{' '}
+                  Subject: {activeObs.workerLabel}
+                  {isAdmin ? ` · Model: ${activeObs.weightName}` : ''} · Clip:{' '}
                   {activeObs.clipDurationSec}s
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
