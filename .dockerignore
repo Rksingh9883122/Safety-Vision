@@ -1,0 +1,17 @@
+node_modules
+dist
+build
+coverage
+.git
+.gitignore
+.aistudio
+.env
+.env.*
+!.env.example
+.intelsense-drive-storage
+*.log
+.DS_Store
+gcp-sa-key*.json
+*service-account*.json
+*.pem
+*.key
