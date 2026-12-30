@@ -1,0 +1,89 @@
+name: CI & Deploy Safety Vision to Cloud Run
+
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - 'yolo-inference-server/**'
+      - '**/*.md'
+      - 'public/Safety_Vision_Engineering_Guide.pdf'
+  pull_request:
+    branches:
+      - main
+    paths-ignore:
+      - 'yolo-inference-server/**'
+      - '**/*.md'
+  workflow_dispatch:
+
+concurrency:
+  group: safety-vision-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  PROJECT_ID: gen-lang-client-0983764067
+  REGION: asia-southeast1
+  SERVICE_NAME: safety-vision
+
+jobs:
+  verify:
+    name: Typecheck & Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm install --legacy-peer-deps --no-audit --no-fund
+
+      - name: TypeScript check
+        run: npm run lint
+
+      - name: Build Vite frontend
+        run: npm run build
+
+      - name: Verify server bundle (esbuild)
+        run: |
+          npx esbuild server.ts \
+            --bundle \
+            --platform=node \
+            --format=esm \
+            --packages=external \
+            --outfile=/tmp/server.mjs
+
+  deploy:
+    name: Deploy to Google Cloud Run
+    needs: verify
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+
+      - name: Deploy source to Cloud Run
+        id: deploy
+        uses: google-github-actions/deploy-cloudrun@v2
+        with:
+          project_id: ${{ env.PROJECT_ID }}
+          region: ${{ env.REGION }}
+          service: ${{ env.SERVICE_NAME }}
+          source: .
+          flags: >-
+            --allow-unauthenticated
+            --port=8080
+
+      - name: Output Cloud Run URL
+        run: echo "Deployed Safety Vision to ${{ steps.deploy.outputs.url }}"

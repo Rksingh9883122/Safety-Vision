@@ -1,0 +1,80 @@
+name: Deploy YOLO 26 Inference Server
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'yolo-inference-server/**'
+  workflow_dispatch:
+
+concurrency:
+  group: safety-vision-yolo26-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  PROJECT_ID: gen-lang-client-0983764067
+  REGION: asia-southeast1
+  SERVICE_NAME: safety-vision-yolo26
+
+jobs:
+  validate:
+    name: Validate Python FastAPI Server
+    runs-on: ubuntu-latest
+    outputs:
+      weights_present: ${{ steps.weights.outputs.present }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Syntax check app.py
+        run: python -m py_compile yolo-inference-server/app.py
+
+      - name: Check model weights presence
+        id: weights
+        run: |
+          if [ -f "yolo-inference-server/models/yolo26n.pt" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::yolo-inference-server/models/yolo26n.pt not found — skipping Cloud Run deploy until weights are added."
+          fi
+
+  deploy-yolo:
+    name: Deploy YOLO 26 to Cloud Run
+    needs: validate
+    if: needs.validate.outputs.weights_present == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+
+      - name: Deploy YOLO 26 source to Cloud Run
+        id: deploy
+        uses: google-github-actions/deploy-cloudrun@v2
+        with:
+          project_id: ${{ env.PROJECT_ID }}
+          region: ${{ env.REGION }}
+          service: ${{ env.SERVICE_NAME }}
+          source: yolo-inference-server
+          flags: >-
+            --allow-unauthenticated
+            --cpu=2
+            --memory=2Gi
+            --port=8080
+
+      - name: Output YOLO 26 Endpoint URL
+        run: echo "Deployed YOLO 26 endpoint to ${{ steps.deploy.outputs.url }}/predict"
