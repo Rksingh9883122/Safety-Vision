@@ -22,6 +22,7 @@ def resolve_model_path() -> str:
 
 MODEL_PATH = resolve_model_path()
 EXPECTED_API_KEY = os.environ.get("YOLO_INFERENCE_API_KEY", "").strip()
+INFER_IMGSZ = max(320, min(1280, int(os.environ.get("YOLO_IMGSZ", "960") or "960")))
 MAX_FRAMES = 6
 MAX_IMAGE_BYTES = 12 * 1024 * 1024  # 12 MB decoded per frame
 
@@ -252,6 +253,7 @@ def predict(
     scan_conf = min(conf_thresh, 0.25)
 
     raw_detection_count = 0
+    person_count = 0
     below_threshold_count = 0
     max_ppe_conf = 0.0
     unmapped_labels: List[str] = []
@@ -263,7 +265,14 @@ def predict(
         if width <= 0 or height <= 0:
             continue
 
-        results = model.predict(source=img, conf=scan_conf, verbose=False)
+        results = model.predict(
+            source=img,
+            imgsz=INFER_IMGSZ,
+            conf=scan_conf,
+            iou=0.45,
+            max_det=300,
+            verbose=False,
+        )
         for res in results:
             boxes = res.boxes
             if boxes is None:
@@ -277,6 +286,8 @@ def predict(
                 raw_detection_count += 1
                 conf_val = float(conf)
                 raw_label = str(names.get(int(cls_id), f"class_{int(cls_id)}"))
+                if raw_label.strip().lower() == "person" and conf_val >= 0.35:
+                    person_count += 1
                 mapped = map_label_to_ppe(raw_label)
                 if not mapped:
                     if raw_label not in seen_unmapped and len(unmapped_labels) < 20:
@@ -329,25 +340,30 @@ def predict(
     elif len(detections) == 0 and below_threshold_count > 0:
         summary = (
             f"YOLO 26 found {below_threshold_count} PPE detection(s) below the {thresh_pct}% threshold "
-            f"(highest: {int(round(max_ppe_conf * 100))}%). None qualified ≥{thresh_pct}%."
+            f"(highest: {int(round(max_ppe_conf * 100))}%; {person_count} person box(es) seen). "
+            f"None qualified ≥{thresh_pct}%."
         )
     elif len(detections) == 0 and unmapped_labels:
         summary = (
-            f"YOLO 26 detected {raw_detection_count} object(s) with unmapped labels "
-            f"({', '.join(unmapped_labels[:6])}) and 0 PPE detections ≥{thresh_pct}%."
+            f"YOLO 26 detected {raw_detection_count} object(s) ({person_count} person box(es); "
+            f"other labels: {', '.join(unmapped_labels[:6])}) and 0 PPE detections ≥{thresh_pct}%."
         )
     else:
         summary = (
             f"YOLO 26 inspection complete across {len(req.frames)} frame(s): "
-            f"{len(detections)} detection(s) ≥{thresh_pct}% ({violations} violation(s))."
+            f"{len(detections)} detection(s) ≥{thresh_pct}% ({violations} violation(s))"
+            + (f" · {below_threshold_count} below threshold" if below_threshold_count > 0 else "")
+            + "."
         )
 
     return {
         "summary": summary,
         "detections": [d.model_dump() for d in detections],
         "modelFile": os.path.basename(MODEL_PATH),
+        "imgsz": INFER_IMGSZ,
         "hasPpeClasses": has_ppe_classes,
         "classCount": len(model_classes),
+        "personCount": person_count,
         "modelClasses": model_classes[:30],
         "rawDetectionCount": raw_detection_count,
         "belowThresholdCount": below_threshold_count,
