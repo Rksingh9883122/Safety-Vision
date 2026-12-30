@@ -5,7 +5,7 @@ WORKDIR /app
 
 # Install all dependencies (including devDependencies for Vite/esbuild)
 COPY package.json ./
-RUN npm install --no-audit --no-fund
+RUN npm install --legacy-peer-deps --no-audit --no-fund
 
 # Copy project source files
 COPY index.html vite.config.ts tsconfig.json firebase-applet-config.json ./
@@ -35,7 +35,7 @@ ENV PORT=8080
 
 # Install production dependencies only
 COPY package.json ./
-RUN npm install --omit=dev --no-audit --no-fund \
+RUN npm install --omit=dev --legacy-peer-deps --no-audit --no-fund \
   && npm cache clean --force
 
 # Copy built frontend, bundled server, and Firebase client config (read by server/demoAccess.ts)
