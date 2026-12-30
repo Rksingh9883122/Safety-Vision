@@ -10,6 +10,8 @@ import {
 interface AnalyticsChartsProps {
   cameras: CameraStream[];
   observations: PpeObservation[];
+  timeframe?: TimeframeRange;
+  onTimeframeChange?: (tf: TimeframeRange) => void;
 }
 
 const PPE_COLORS: Record<PpeType, string> = {
@@ -24,9 +26,19 @@ const PPE_COLORS: Record<PpeType, string> = {
 export const AnalyticsCharts: React.FC<AnalyticsChartsProps> = ({
   cameras,
   observations,
+  timeframe: controlledTimeframe,
+  onTimeframeChange,
 }) => {
   const [barGroupBy, setBarGroupBy] = useState<'ppe' | 'location'>('ppe');
-  const [timeframe, setTimeframe] = useState<TimeframeRange>('month');
+  const [internalTimeframe, setInternalTimeframe] = useState<TimeframeRange>('month');
+  const timeframe = controlledTimeframe ?? internalTimeframe;
+  const setTimeframe = (next: TimeframeRange) => {
+    if (onTimeframeChange) {
+      onTimeframeChange(next);
+    } else {
+      setInternalTimeframe(next);
+    }
+  };
   const [selectedMonth, setSelectedMonth] = useState<string>('all');
   const [hoveredPie, setHoveredPie] = useState<PpeType | null>(null);
 
@@ -529,7 +541,7 @@ export const AnalyticsCharts: React.FC<AnalyticsChartsProps> = ({
             <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
               {(
                 [
-                  { id: '24h', label: '24 hrs' },
+                  { id: '24h', label: '24 Hours' },
                   { id: 'week', label: 'Week' },
                   { id: 'month', label: 'Month' },
                   { id: 'year', label: 'Year' },

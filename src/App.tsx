@@ -90,8 +90,10 @@ import {
   MediaUploadRecord,
   MIN_DETECTION_CONFIDENCE,
   ModelWeight,
+  PPE_TYPES,
   PpeObservation,
   PpeType,
+  TimeframeRange,
   WeightFramework,
 } from './types';
 
@@ -118,6 +120,7 @@ function SafetyVisionWorkspace() {
   const [mediaUploads, setMediaUploads] = useState<MediaUploadRecord[]>([]);
 
   const [activeSection, setActiveSection] = useState<ActiveSection>('overview');
+  const [dashboardTimeframe, setDashboardTimeframe] = useState<TimeframeRange>('year');
   const [forceAdminView, setForceAdminView] = useState(false);
   const [inspectedCompanyId, setInspectedCompanyId] = useState<string | null>(null);
   const [showCommsModal, setShowCommsModal] = useState(false);
@@ -448,17 +451,86 @@ function SafetyVisionWorkspace() {
     return communications;
   }, [isIntelsenseAdmin, inspectedCompanyId, communications, company]);
 
+  const parseRecordMs = (val: unknown): number => {
+    if (!val) return 0;
+    if (typeof val === 'string' || typeof val === 'number') {
+      const ms = new Date(val).getTime();
+      return Number.isFinite(ms) ? ms : 0;
+    }
+    if (typeof val === 'object' && val !== null) {
+      if ('toMillis' in val && typeof (val as { toMillis?: unknown }).toMillis === 'function') {
+        return (val as { toMillis: () => number }).toMillis();
+      }
+      if ('seconds' in val && typeof (val as { seconds?: unknown }).seconds === 'number') {
+        return (val as { seconds: number }).seconds * 1000;
+      }
+    }
+    return 0;
+  };
+
+  const timeframeCutoffMs = useMemo(() => {
+    const now = Date.now();
+    const hour = 3600 * 1000;
+    if (dashboardTimeframe === '24h') return now - 24 * hour;
+    if (dashboardTimeframe === 'week') return now - 7 * 24 * hour;
+    if (dashboardTimeframe === 'month') return now - 30 * 24 * hour;
+    return now - 365 * 24 * hour;
+  }, [dashboardTimeframe]);
+
   const qualifiedObservations = useMemo(
     () => scopedObservations.filter((o) => o.confidence >= MIN_DETECTION_CONFIDENCE),
     [scopedObservations]
   );
 
+  const filteredObservations = useMemo(
+    () =>
+      qualifiedObservations.filter((o) => {
+        const ts = parseRecordMs(o.observedAt) || parseRecordMs(o.createdAt);
+        return ts === 0 || ts >= timeframeCutoffMs;
+      }),
+    [qualifiedObservations, timeframeCutoffMs]
+  );
+
+  const filteredMediaPredictions = useMemo(() => {
+    const list: Array<{ ppeType: PpeType; status: 'compliant' | 'violation'; ts: number }> = [];
+    for (const upload of scopedMediaUploads) {
+      if (upload.status === 'deleted') continue;
+      const ts = parseRecordMs(upload.createdAt);
+      if (ts !== 0 && ts < timeframeCutoffMs) continue;
+      for (const pred of upload.predictions || []) {
+        if (pred.confidence >= MIN_DETECTION_CONFIDENCE) {
+          list.push({ ppeType: pred.ppeType, status: pred.status, ts });
+        }
+      }
+    }
+    return list;
+  }, [scopedMediaUploads, timeframeCutoffMs]);
+
   const metrics = useMemo(() => {
-    const totalObs = qualifiedObservations.length;
-    const compliantObs = qualifiedObservations.filter((o) => o.status === 'compliant').length;
-    const violationObs = qualifiedObservations.filter((o) => o.status === 'violation').length;
+    const streamPositive = filteredObservations.filter((o) => o.status === 'compliant').length;
+    const streamNegative = filteredObservations.filter((o) => o.status === 'violation').length;
+    const mediaPositive = filteredMediaPredictions.filter((p) => p.status === 'compliant').length;
+    const mediaNegative = filteredMediaPredictions.filter((p) => p.status === 'violation').length;
+
+    const compliantObs = streamPositive + mediaPositive;
+    const violationObs = streamNegative + mediaNegative;
+    const totalObs = compliantObs + violationObs;
     const complianceRate =
-      totalObs > 0 ? Math.round((compliantObs / totalObs) * 100) : 100;
+      totalObs > 0 ? Number(((compliantObs / totalObs) * 100).toFixed(1)) : 0;
+    const violationRate =
+      totalObs > 0 ? Number(((violationObs / totalObs) * 100).toFixed(1)) : 0;
+
+    const byPpe = PPE_TYPES.map((ppe) => {
+      const pos =
+        filteredObservations.filter((o) => o.ppeType === ppe && o.status === 'compliant').length +
+        filteredMediaPredictions.filter((p) => p.ppeType === ppe && p.status === 'compliant').length;
+      const neg =
+        filteredObservations.filter((o) => o.ppeType === ppe && o.status === 'violation').length +
+        filteredMediaPredictions.filter((p) => p.ppeType === ppe && p.status === 'violation').length;
+      const total = pos + neg;
+      const pct = total > 0 ? Number(((pos / total) * 100).toFixed(1)) : null;
+      return { ppe, positive: pos, negative: neg, total, compliancePct: pct };
+    });
 
     const trialDaysLeft = activeCompany
       ? Math.max(
@@ -474,10 +546,14 @@ function SafetyVisionWorkspace() {
       totalObs,
       compliantObs,
       violationObs,
+      streamTotal: streamPositive + streamNegative,
+      mediaTotal: mediaPositive + mediaNegative,
       complianceRate,
+      violationRate,
+      byPpe,
       trialDaysLeft,
     };
-  }, [qualifiedObservations, activeCompany]);
+  }, [filteredObservations, filteredMediaPredictions, activeCompany]);
 
   // Handlers
   const handleAddCamera = async (params: {
@@ -1112,18 +1188,130 @@ function SafetyVisionWorkspace() {
               {/* OVERVIEW */}
               {activeSection === 'overview' && (
                 <div className="space-y-6">
-                  {/* KPI Row */}
-                  <div
-                    className={`grid grid-cols-1 sm:grid-cols-2 ${
-                      isIntelsenseAdmin ? 'lg:grid-cols-4' : 'lg:grid-cols-3'
-                    } gap-4`}
-                  >
+                  {/* Timeframe Filter Bar (24 Hours / Week / Month / Year) */}
+                  <div className="bg-white border border-slate-200 rounded-xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h2 className="text-sm font-semibold text-slate-900">
+                        Total PPE Compliance Overview
+                      </h2>
+                      <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
+                        Combined across all 6 PPE classes (positive + negative observations ≥70% confidence)
+                      </p>
+                    </div>
+                    <div
+                      role="group"
+                      aria-label="Dashboard timeframe filter"
+                      className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg"
+                    >
+                      {(
+                        [
+                          { id: '24h', label: '24 Hours' },
+                          { id: 'week', label: 'Week' },
+                          { id: 'month', label: 'Month' },
+                          { id: 'year', label: 'Year' },
+                        ] as const
+                      ).map((tf) => (
+                        <button
+                          key={tf.id}
+                          type="button"
+                          onClick={() => setDashboardTimeframe(tf.id)}
+                          className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                            dashboardTimeframe === tf.id
+                              ? 'bg-[#0B4DD8] text-white shadow-xs'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          {tf.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Primary Compliance KPI Row */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                     <div className="bg-white border border-slate-200 rounded-xl p-5">
-                      <p className="text-xs text-slate-500">RTSP Camera Streams</p>
-                      <p className="mt-1.5 text-2xl font-semibold font-mono tabular-nums text-slate-900">
-                        {scopedCameras.length} / {activeCompany?.maxCameras ?? 5}
+                      <p className="text-xs text-slate-500">Total PPE Compliance %</p>
+                      <p
+                        className={`mt-1.5 text-2xl font-semibold font-mono tabular-nums ${
+                          metrics.totalObs === 0
+                            ? 'text-slate-400'
+                            : metrics.complianceRate >= 85
+                              ? 'text-[#0E7A20]'
+                              : metrics.complianceRate >= 70
+                                ? 'text-amber-600'
+                                : 'text-red-600'
+                        }`}
+                      >
+                        {metrics.totalObs > 0 ? `${metrics.complianceRate.toFixed(1)}%` : '—'}
+                      </p>
+                      <div className="mt-2 h-2 w-full bg-slate-100 rounded-full overflow-hidden flex">
+                        {metrics.totalObs > 0 && (
+                          <>
+                            <div
+                              className="h-full bg-[#0E7A20] transition-all duration-300"
+                              style={{ width: `${metrics.complianceRate}%` }}
+                            />
+                            <div
+                              className="h-full bg-red-500 transition-all duration-300"
+                              style={{ width: `${metrics.violationRate}%` }}
+                            />
+                          </>
+                        )}
+                      </div>
+                      <p className="mt-1.5 text-[11px] text-slate-500 tabular-nums">
+                        {metrics.compliantObs} positive ÷ {metrics.totalObs} total
+                      </p>
+                    </div>
+
+                    <div className="bg-white border border-slate-200 rounded-xl p-5">
+                      <p className="text-xs text-slate-500">Total Observations (Pos + Neg)</p>
+                      <p className="mt-1.5 text-2xl font-semibold font-mono tabular-nums text-[#0B4DD8]">
+                        {metrics.totalObs}
                       </p>
                       <p className="mt-1 text-xs text-slate-500 tabular-nums">
+                        {metrics.streamTotal} stream · {metrics.mediaTotal} uploaded media
+                      </p>
+                    </div>
+
+                    <div className="bg-white border border-slate-200 rounded-xl p-5">
+                      <p className="text-xs text-slate-500">Total Positive Instances</p>
+                      <p className="mt-1.5 text-2xl font-semibold font-mono tabular-nums text-[#0E7A20]">
+                        {metrics.compliantObs}
+                      </p>
+                      <p className="mt-1 text-xs text-slate-500 tabular-nums">
+                        {metrics.totalObs > 0
+                          ? `${metrics.complianceRate.toFixed(1)}% compliant of all PPE`
+                          : 'No detections in timeframe'}
+                      </p>
+                    </div>
+
+                    <div className="bg-white border border-slate-200 rounded-xl p-5">
+                      <p className="text-xs text-slate-500">Total Negative Instances</p>
+                      <p className="mt-1.5 text-2xl font-semibold font-mono tabular-nums text-red-600">
+                        {metrics.violationObs}
+                      </p>
+                      <p className="mt-1 text-xs text-slate-500 tabular-nums">
+                        {metrics.totalObs > 0
+                          ? `${metrics.violationRate.toFixed(1)}% violations of all PPE`
+                          : 'No violations in timeframe'}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Secondary Operational Strip */}
+                  <div
+                    className={`grid grid-cols-1 ${
+                      isIntelsenseAdmin ? 'md:grid-cols-2' : 'md:grid-cols-1'
+                    } gap-4`}
+                  >
+                    <div className="bg-white border border-slate-200 rounded-xl px-5 py-4 flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs text-slate-500">RTSP Camera Streams</p>
+                        <p className="mt-0.5 text-lg font-semibold font-mono tabular-nums text-slate-900">
+                          {scopedCameras.length} / {activeCompany?.maxCameras ?? 5}
+                        </p>
+                      </div>
+                      <p className="text-xs text-slate-500 tabular-nums">
                         {scopedCameras.filter((c) => c.streamStatus === 'online').length} live ·{' '}
                         {activeCompany
                           ? `${metrics.trialDaysLeft}d trial remaining`
@@ -1131,39 +1319,144 @@ function SafetyVisionWorkspace() {
                       </p>
                     </div>
 
-                    <div className="bg-white border border-slate-200 rounded-xl p-5">
-                      <p className="text-xs text-slate-500">PPE Compliance Rate</p>
-                      <p className="mt-1.5 text-2xl font-semibold font-mono tabular-nums text-[#0E7A20]">
-                        {metrics.complianceRate}%
-                      </p>
-                      <p className="mt-1 text-xs text-slate-500 tabular-nums">
-                        {metrics.compliantObs} compliant · ≥70% confidence
-                      </p>
-                    </div>
-
-                    <div className="bg-white border border-slate-200 rounded-xl p-5">
-                      <p className="text-xs text-slate-500">Active PPE Violations</p>
-                      <p className="mt-1.5 text-2xl font-semibold font-mono tabular-nums text-red-600">
-                        {metrics.violationObs}
-                      </p>
-                      <p className="mt-1 text-xs text-slate-500 tabular-nums">
-                        5s clip &amp; snapshot evidence ready
-                      </p>
-                    </div>
-
                     {isIntelsenseAdmin && (
-                      <div className="bg-white border border-slate-200 rounded-xl p-5">
-                        <p className="text-xs text-slate-500">Active Detection Weights</p>
-                        <p className="mt-1.5 text-base font-semibold text-slate-900 truncate">
-                          {activeWeight ? activeWeight.name : 'YOLOv8x-PPE'}
-                        </p>
-                        <p className="mt-1 text-xs font-mono tabular-nums text-[#0B4DD8]">
+                      <div className="bg-white border border-slate-200 rounded-xl px-5 py-4 flex flex-wrap items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="text-xs text-slate-500">Active Detection Weights</p>
+                          <p className="mt-0.5 text-sm font-semibold text-slate-900 truncate">
+                            {activeWeight ? activeWeight.name : 'YOLOv8x-PPE'}
+                          </p>
+                        </div>
+                        <p className="text-xs font-mono tabular-nums text-[#0B4DD8]">
                           {activeWeight
                             ? `mAP@0.5 ${activeWeight.mAP50.toFixed(1)}% · ${activeWeight.avgLatencyMs.toFixed(1)} ms`
                             : 'v4.2.0'}
                         </p>
                       </div>
                     )}
+                  </div>
+
+                  {/* Per-PPE Compliance Breakdown Table */}
+                  <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+                    <div className="px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h3 className="text-sm font-semibold text-slate-900">
+                          All-PPE Compliance Breakdown
+                        </h3>
+                        <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
+                          Positive, negative, total observations, and compliance % for each PPE class
+                        </p>
+                      </div>
+                      <span className="text-xs font-mono tabular-nums font-semibold text-[#0B4DD8]">
+                        {dashboardTimeframe === '24h'
+                          ? 'Last 24 Hours'
+                          : dashboardTimeframe === 'week'
+                            ? 'Last 7 Days'
+                            : dashboardTimeframe === 'month'
+                              ? 'Last 30 Days'
+                              : 'Last 12 Months'}
+                      </span>
+                    </div>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead>
+                          <tr className="border-b border-slate-100 bg-slate-50/70 text-[11px] font-medium text-slate-500">
+                            <th className="py-2.5 px-4">PPE Class</th>
+                            <th className="py-2.5 px-4 text-right">Positive (Compliant)</th>
+                            <th className="py-2.5 px-4 text-right">Negative (Violation)</th>
+                            <th className="py-2.5 px-4 text-right">Total Observations</th>
+                            <th className="py-2.5 px-4 text-right">Compliance %</th>
+                            <th className="py-2.5 px-4 w-40">Positive / Negative Ratio</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {metrics.byPpe.map((row) => {
+                            const pct = row.compliancePct ?? 0;
+                            const negPct = row.total > 0 ? 100 - pct : 0;
+                            return (
+                              <tr key={row.ppe} className="hover:bg-slate-50/70">
+                                <td className="py-2.5 px-4 font-semibold text-slate-900">
+                                  {row.ppe}
+                                </td>
+                                <td className="py-2.5 px-4 text-right font-mono tabular-nums text-[#0E7A20] font-medium">
+                                  {row.positive}
+                                </td>
+                                <td className="py-2.5 px-4 text-right font-mono tabular-nums text-red-600 font-medium">
+                                  {row.negative}
+                                </td>
+                                <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-900 font-semibold">
+                                  {row.total}
+                                </td>
+                                <td className="py-2.5 px-4 text-right font-mono tabular-nums font-semibold">
+                                  {row.compliancePct !== null ? (
+                                    <span
+                                      className={
+                                        row.compliancePct >= 85
+                                          ? 'text-[#0E7A20]'
+                                          : row.compliancePct >= 70
+                                            ? 'text-amber-600'
+                                            : 'text-red-600'
+                                      }
+                                    >
+                                      {row.compliancePct.toFixed(1)}%
+                                    </span>
+                                  ) : (
+                                    <span className="text-slate-400">—</span>
+                                  )}
+                                </td>
+                                <td className="py-2.5 px-4">
+                                  <div className="h-2 w-full bg-slate-100 rounded-full overflow-hidden flex">
+                                    {row.total > 0 && (
+                                      <>
+                                        <div
+                                          className="h-full bg-[#0E7A20]"
+                                          style={{ width: `${pct}%` }}
+                                        />
+                                        <div
+                                          className="h-full bg-red-500"
+                                          style={{ width: `${negPct}%` }}
+                                        />
+                                      </>
+                                    )}
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                          <tr className="bg-blue-50/50 border-t-2 border-slate-200 font-semibold">
+                            <td className="py-3 px-4 text-slate-900">All PPE Combined</td>
+                            <td className="py-3 px-4 text-right font-mono tabular-nums text-[#0E7A20]">
+                              {metrics.compliantObs}
+                            </td>
+                            <td className="py-3 px-4 text-right font-mono tabular-nums text-red-600">
+                              {metrics.violationObs}
+                            </td>
+                            <td className="py-3 px-4 text-right font-mono tabular-nums text-[#0B4DD8]">
+                              {metrics.totalObs}
+                            </td>
+                            <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-900">
+                              {metrics.totalObs > 0 ? `${metrics.complianceRate.toFixed(1)}%` : '—'}
+                            </td>
+                            <td className="py-3 px-4">
+                              <div className="h-2 w-full bg-slate-200 rounded-full overflow-hidden flex">
+                                {metrics.totalObs > 0 && (
+                                  <>
+                                    <div
+                                      className="h-full bg-[#0E7A20]"
+                                      style={{ width: `${metrics.complianceRate}%` }}
+                                    />
+                                    <div
+                                      className="h-full bg-red-500"
+                                      style={{ width: `${metrics.violationRate}%` }}
+                                    />
+                                  </>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
 
                   {/* Quick Empty-Workspace Seed Action if Company has 0 cameras */}
@@ -1239,12 +1532,14 @@ function SafetyVisionWorkspace() {
                   {/* Analytics Charts */}
                   <AnalyticsCharts
                     cameras={scopedCameras}
-                    observations={qualifiedObservations}
+                    observations={filteredObservations}
+                    timeframe={dashboardTimeframe}
+                    onTimeframeChange={setDashboardTimeframe}
                   />
 
                   {/* Recent Observations & Downloads */}
                   <ObservationsTable
-                    observations={qualifiedObservations}
+                    observations={filteredObservations}
                     isAdmin={isIntelsenseAdmin}
                     onDeleteObservation={handleDeleteObservation}
                   />
@@ -1285,14 +1580,16 @@ function SafetyVisionWorkspace() {
               {activeSection === 'analytics' && (
                 <AnalyticsCharts
                   cameras={scopedCameras}
-                  observations={qualifiedObservations}
+                  observations={filteredObservations}
+                  timeframe={dashboardTimeframe}
+                  onTimeframeChange={setDashboardTimeframe}
                 />
               )}
 
               {/* OBSERVATIONS */}
               {activeSection === 'observations' && (
                 <ObservationsTable
-                  observations={qualifiedObservations}
+                  observations={filteredObservations}
                   isAdmin={isIntelsenseAdmin}
                   onDeleteObservation={handleDeleteObservation}
                 />
