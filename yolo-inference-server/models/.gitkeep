@@ -1,0 +1,1 @@
+# Place your trained yolo26n.pt weights file in this folder before building the Docker image.

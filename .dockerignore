@@ -15,3 +15,4 @@ gcp-sa-key*.json
 *service-account*.json
 *.pem
 *.key
+yolo-inference-server
