@@ -166,10 +166,16 @@ async function purgeExpiredVaultFiles() {
   }
 }
 
-const ai = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY,
-  httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-});
+let geminiClient: GoogleGenAI | null = null;
+function getGeminiClient(): GoogleGenAI {
+  if (!geminiClient) {
+    geminiClient = new GoogleGenAI({
+      apiKey: process.env.GEMINI_API_KEY,
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    });
+  }
+  return geminiClient;
+}
 
 interface FramePayload {
   mimeType: string;
@@ -471,13 +477,6 @@ async function createServer() {
     }
 
     try {
-      if (!process.env.GEMINI_API_KEY) {
-        res.status(500).json({
-          error: 'GEMINI_API_KEY is not configured in the server environment.',
-        });
-        return;
-      }
-
       const { fileName, mediaKind, frames, modelName } = req.body as {
         fileName?: string;
         mediaKind?: 'image' | 'video';
@@ -709,6 +708,16 @@ async function createServer() {
       }
 
       // 2. Fallback / default path: Parallel per-frame vision detection using native box_2d (0..1000)
+      if (!process.env.GEMINI_API_KEY) {
+        res.status(503).json({
+          error: yoloAttempted
+            ? 'External YOLO inference server was unreachable and GEMINI_API_KEY fallback is not configured on the server.'
+            : 'No PPE inference engine configured. Set YOLO_INFERENCE_URL (for your YOLO 26 server) or GEMINI_API_KEY (for built-in cloud vision) in Cloud Run Variables & Secrets.',
+        });
+        return;
+      }
+      const ai = getGeminiClient();
+
       const detectionSchema = {
         type: 'object',
         properties: {
