@@ -627,11 +627,20 @@ async function createServer() {
         };
       };
 
-      // 1. Primary path: External YOLO 26 inference microservice (when configured server-side)
-      const rawYoloUrl = (process.env.YOLO_INFERENCE_URL || '').trim();
-      let yoloAttempted = false;
-      let yoloFallbackReason: string | null = null;
-      if (rawYoloUrl) {
+      const sanitizeSafeVisionText = (text: string): string =>
+        text
+          .replace(/SafetyVision[-_\s]*YOLO(?:v?\d+x?)?[-_\s]*PPE/gi, 'Safe Vision PPE')
+          .replace(/YOLO\s*26\s*n?/gi, 'Safe Vision')
+          .replace(/YOLOv?\d+x?/gi, 'Safe Vision')
+          .replace(/\byolo\b/gi, 'Safe Vision')
+          .replace(/\s{2,}/g, ' ')
+          .trim();
+
+      type NormalizedResult = ReturnType<typeof normalizeDetections> & { summary: string };
+
+      const runExternalYoloFallback = async (): Promise<NormalizedResult | null> => {
+        const rawYoloUrl = (process.env.YOLO_INFERENCE_URL || '').trim();
+        if (!rawYoloUrl) return null;
         let parsedYoloUrl: URL | null = null;
         try {
           const candidate = new URL(rawYoloUrl);
@@ -641,273 +650,311 @@ async function createServer() {
         } catch {
           parsedYoloUrl = null;
         }
+        if (!parsedYoloUrl) return null;
 
-        if (parsedYoloUrl) {
-          yoloAttempted = true;
-          const yoloTimeoutMs = 20_000;
-          const yoloController = new AbortController();
-          const yoloTimer = setTimeout(() => yoloController.abort(), yoloTimeoutMs);
-          try {
-            const headers: Record<string, string> = {
-              'Content-Type': 'application/json',
-            };
-            const yoloKey = (process.env.YOLO_INFERENCE_API_KEY || '').trim();
-            if (yoloKey) {
-              headers.Authorization = `Bearer ${yoloKey}`;
-              headers['X-API-Key'] = yoloKey;
-            }
-
-            const yoloRes = await fetch(parsedYoloUrl.toString(), {
-              method: 'POST',
-              headers,
-              body: JSON.stringify({
-                fileName: String(fileName || 'uploaded-media').slice(0, 180),
-                mediaKind: mediaKind === 'video' ? 'video' : 'image',
-                modelName: String(modelName || 'yolo26').slice(0, 120),
-                minConfidence: MIN_CONFIDENCE,
-                frames: validFrames,
-              }),
-              signal: yoloController.signal,
-            });
-
-            if (yoloRes.ok) {
-              const yoloJson = (await yoloRes.json()) as {
-                summary?: string;
-                detections?: RawPrediction[];
-                predictions?: RawPrediction[];
-                hasPpeClasses?: boolean;
-                modelClasses?: string[];
-                unmappedLabels?: string[];
-                belowThresholdCount?: number;
-              };
-              const yoloList = Array.isArray(yoloJson.detections)
-                ? yoloJson.detections
-                : Array.isArray(yoloJson.predictions)
-                  ? yoloJson.predictions
-                  : null;
-              if (yoloList) {
-                const missingPpeClasses = yoloJson.hasPpeClasses === false;
-                if (missingPpeClasses && process.env.GEMINI_API_KEY) {
-                  yoloFallbackReason =
-                    'Note: Connected YOLO weights contain no PPE classes (e.g., general COCO model), so cloud vision fallback ran instead.';
-                  console.warn(yoloFallbackReason);
-                } else {
-                  const normalized = normalizeDetections(yoloList);
-                  res.json({
-                    summary:
-                      typeof yoloJson.summary === 'string' && yoloJson.summary.trim()
-                        ? yoloJson.summary.slice(0, 500)
-                        : `PPE inspection complete via ${modelName || 'YOLO 26'} (${normalized.predictions.length} detections ≥70%).`,
-                    engine: 'yolo_external',
-                    ...normalized,
-                  });
-                  return;
-                }
-              }
-            }
-            if (!yoloFallbackReason) {
-              console.warn(
-                `External YOLO inference returned HTTP ${yoloRes.status}; falling back to cloud vision.`
-              );
-            }
-          } catch (yoloErr) {
-            console.warn(
-              'External YOLO inference unavailable; falling back to cloud vision:',
-              yoloErr instanceof Error ? yoloErr.message : 'network error'
-            );
-          } finally {
-            clearTimeout(yoloTimer);
+        const yoloTimeoutMs = 20_000;
+        const yoloController = new AbortController();
+        const yoloTimer = setTimeout(() => yoloController.abort(), yoloTimeoutMs);
+        try {
+          const headers: Record<string, string> = {
+            'Content-Type': 'application/json',
+          };
+          const yoloKey = (process.env.YOLO_INFERENCE_API_KEY || '').trim();
+          if (yoloKey) {
+            headers.Authorization = `Bearer ${yoloKey}`;
+            headers['X-API-Key'] = yoloKey;
           }
-        }
-      }
 
-      // 2. Fallback / default path: Parallel per-frame vision detection using native box_2d (0..1000)
-      if (!process.env.GEMINI_API_KEY) {
+          const yoloRes = await fetch(parsedYoloUrl.toString(), {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({
+              fileName: String(fileName || 'uploaded-media').slice(0, 180),
+              mediaKind: mediaKind === 'video' ? 'video' : 'image',
+              modelName: sanitizeSafeVisionText(String(modelName || 'Safe Vision')).slice(0, 120),
+              minConfidence: MIN_CONFIDENCE,
+              frames: validFrames,
+            }),
+            signal: yoloController.signal,
+          });
+
+          if (!yoloRes.ok) {
+            console.warn(`Fallback Safe Vision inference returned HTTP ${yoloRes.status}.`);
+            return null;
+          }
+
+          const yoloJson = (await yoloRes.json()) as {
+            summary?: string;
+            detections?: RawPrediction[];
+            predictions?: RawPrediction[];
+          };
+          const yoloList = Array.isArray(yoloJson.detections)
+            ? yoloJson.detections
+            : Array.isArray(yoloJson.predictions)
+              ? yoloJson.predictions
+              : null;
+          if (!yoloList) return null;
+
+          const normalized = normalizeDetections(yoloList);
+          return {
+            summary:
+              typeof yoloJson.summary === 'string' && yoloJson.summary.trim()
+                ? sanitizeSafeVisionText(yoloJson.summary).slice(0, 500)
+                : `PPE inspection complete via Safe Vision (${normalized.predictions.length} detections ≥70%).`,
+            ...normalized,
+          };
+        } catch (yoloErr) {
+          console.warn(
+            'Fallback Safe Vision inference unavailable:',
+            yoloErr instanceof Error ? yoloErr.message : 'network error'
+          );
+          return null;
+        } finally {
+          clearTimeout(yoloTimer);
+        }
+      };
+
+      const hasGeminiKey = Boolean((process.env.GEMINI_API_KEY || '').trim());
+      const hasYoloUrl = Boolean((process.env.YOLO_INFERENCE_URL || '').trim());
+      if (!hasGeminiKey && !hasYoloUrl) {
         res.status(503).json({
-          error: yoloAttempted
-            ? 'External YOLO inference server was unreachable and GEMINI_API_KEY fallback is not configured on the server.'
-            : 'No PPE inference engine configured. Set YOLO_INFERENCE_URL (for your YOLO 26 server) or GEMINI_API_KEY (for built-in cloud vision) in Cloud Run Variables & Secrets.',
+          error: 'No Safe Vision inference engine configured on the server.',
         });
         return;
       }
-      const ai = getGeminiClient();
 
-      const detectionSchema = {
-        type: 'object',
-        properties: {
-          summary: {
-            type: 'string',
-            description: 'One concise sentence summarizing PPE compliance observed on real workers.',
-          },
-          detections: {
-            type: 'array',
-            items: {
-              type: 'object',
-              properties: {
-                ppeType: {
-                  type: 'string',
-                  enum: [
-                    'Hardhat',
-                    'High-Vis Vest',
-                    'Safety Goggles',
-                    'Gloves',
-                    'Safety Boots',
-                    'Respirator',
-                  ],
-                },
-                status: { type: 'string', enum: ['compliant', 'violation'] },
-                confidence: { type: 'number' },
-                subject: { type: 'string' },
-                notes: { type: 'string' },
-                box_2d: {
-                  type: 'array',
-                  items: { type: 'integer' },
-                  description: 'Tight bounding box [ymin, xmin, ymax, xmax] as integers 0..1000.',
+      // 1. Primary path: Gemini cloud vision (parallel per-frame detection using native box_2d)
+      let geminiError: unknown = null;
+      let geminiEmptyResult: NormalizedResult | null = null;
+
+      if (hasGeminiKey) {
+        try {
+          const ai = getGeminiClient();
+
+          const detectionSchema = {
+            type: 'object',
+            properties: {
+              summary: {
+                type: 'string',
+                description: 'One concise sentence summarizing PPE compliance observed on real workers.',
+              },
+              detections: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    ppeType: {
+                      type: 'string',
+                      enum: [
+                        'Hardhat',
+                        'High-Vis Vest',
+                        'Safety Goggles',
+                        'Gloves',
+                        'Safety Boots',
+                        'Respirator',
+                      ],
+                    },
+                    status: { type: 'string', enum: ['compliant', 'violation'] },
+                    confidence: { type: 'number' },
+                    subject: { type: 'string' },
+                    notes: { type: 'string' },
+                    box_2d: {
+                      type: 'array',
+                      items: { type: 'integer' },
+                      description: 'Tight bounding box [ymin, xmin, ymax, xmax] as integers 0..1000.',
+                    },
+                  },
+                  required: ['ppeType', 'status', 'confidence', 'subject', 'notes', 'box_2d'],
                 },
               },
-              required: ['ppeType', 'status', 'confidence', 'subject', 'notes', 'box_2d'],
             },
-          },
-        },
-        required: ['summary', 'detections'],
-      };
+            required: ['summary', 'detections'],
+          };
 
-      const analyzeSingleFrame = async (
-        frame: FramePayload,
-        frameIndex: number
-      ): Promise<{ summary: string; detections: RawPrediction[] }> => {
-        let timeoutId: NodeJS.Timeout | undefined;
-        try {
-          const interaction = await Promise.race([
-            ai.interactions.create({
-              model: 'gemini-3.5-flash-lite',
-              system_instruction:
-                'You are a precision industrial PPE object detector. Detect ONLY genuinely visible PPE items worn by (or clearly missing from) real human workers in the scene. Never box background steel, rebar, machinery, scaffolding, or empty floor. Return tight box_2d coordinates as [ymin, xmin, ymax, xmax] integer values from 0 to 1000 where 0 is top/left and 1000 is bottom/right.',
-              input: [
-                {
-                  type: 'image',
-                  mime_type: frame.mimeType,
-                  data: frame.dataBase64,
-                },
-                {
-                  type: 'text',
-                  text: `Detect up to 10 clearly visible PPE items on real human workers in this ${
-                    mediaKind === 'video'
-                      ? `video frame #${frameIndex + 1} (${frame.timestampSec}s) from ${fileName || 'video'}`
-                      : `workplace image (${fileName || 'image'})`
-                  }.
+          const analyzeSingleFrame = async (
+            frame: FramePayload,
+            frameIndex: number
+          ): Promise<{ summary: string; detections: RawPrediction[] }> => {
+            let timeoutId: NodeJS.Timeout | undefined;
+            try {
+              const interaction = await Promise.race([
+                ai.interactions.create({
+                  model: 'gemini-3.5-flash-lite',
+                  system_instruction:
+                    'You are a precision industrial PPE object detector. Detect ONLY genuinely visible PPE items worn by (or clearly missing from) real human workers in the scene. Never box background steel, rebar, machinery, scaffolding, or empty floor. Return tight box_2d coordinates as [ymin, xmin, ymax, xmax] integer values from 0 to 1000 where 0 is top/left and 1000 is bottom/right.',
+                  input: [
+                    {
+                      type: 'image',
+                      mime_type: frame.mimeType,
+                      data: frame.dataBase64,
+                    },
+                    {
+                      type: 'text',
+                      text: `Detect up to 10 clearly visible PPE items on real human workers in this ${
+                        mediaKind === 'video'
+                          ? `video frame #${frameIndex + 1} (${frame.timestampSec}s) from ${fileName || 'video'}`
+                          : `workplace image (${fileName || 'image'})`
+                      }.
 Classes: Hardhat, High-Vis Vest, Safety Goggles, Gloves, Safety Boots, Respirator.
 Rules:
 1. Return tight box_2d: [ymin, xmin, ymax, xmax] integers 0..1000 strictly around the actual PPE item (e.g., helmet on head, vest on torso).
 2. Skip anything uncertain or not on a real person. Never hallucinate boxes on rebar, poles, tools, or ground.
 3. Mark status "violation" only when a worker is visibly missing required PPE (e.g., bare head without hardhat); otherwise "compliant".
 4. Confidence must honestly reflect visual clarity (0.0 to 1.0). Keep notes under 10 words.
-Active model context: ${modelName || 'SafetyVision-PPE'}.`,
-                },
-              ],
-              generation_config: { thinking_level: 'low' },
-              store: false,
-              response_format: {
-                type: 'text',
-                mime_type: 'application/json',
-                schema: detectionSchema,
-              },
-            }),
-            new Promise<never>((_, reject) => {
-              timeoutId = setTimeout(
-                () => reject(new Error('PPE prediction timed out under heavy load. Please retry.')),
-                28_000
+Active model context: ${sanitizeSafeVisionText(String(modelName || 'Safe Vision PPE'))}.`,
+                    },
+                  ],
+                  generation_config: { thinking_level: 'low' },
+                  store: false,
+                  response_format: {
+                    type: 'text',
+                    mime_type: 'application/json',
+                    schema: detectionSchema,
+                  },
+                }),
+                new Promise<never>((_, reject) => {
+                  timeoutId = setTimeout(
+                    () => reject(new Error('PPE prediction timed out under heavy load. Please retry.')),
+                    28_000
+                  );
+                }),
+              ]).finally(() => {
+                if (timeoutId) clearTimeout(timeoutId);
+              });
+
+              const rawText = interaction.output_text?.trim() || '{"summary":"","detections":[]}';
+              const parsed = JSON.parse(rawText) as {
+                summary?: string;
+                detections?: RawPrediction[];
+              };
+              const list = Array.isArray(parsed.detections) ? parsed.detections : [];
+              return {
+                summary: typeof parsed.summary === 'string' ? parsed.summary.trim() : '',
+                detections: list.map((d) => ({
+                  ...d,
+                  frameTimestampSec: mediaKind === 'video' ? frame.timestampSec : 0,
+                })),
+              };
+            } catch (frameErr) {
+              if (mediaKind !== 'video' || validFrames.length === 1) {
+                throw frameErr;
+              }
+              console.warn(
+                `Keyframe #${frameIndex + 1} (${frame.timestampSec}s) failed:`,
+                frameErr instanceof Error ? frameErr.message : 'unknown error'
               );
-            }),
-          ]).finally(() => {
-            if (timeoutId) clearTimeout(timeoutId);
-          });
-
-          const rawText = interaction.output_text?.trim() || '{"summary":"","detections":[]}';
-          const parsed = JSON.parse(rawText) as {
-            summary?: string;
-            detections?: RawPrediction[];
+              return { summary: '', detections: [] };
+            }
           };
-          const list = Array.isArray(parsed.detections) ? parsed.detections : [];
-          return {
-            summary: typeof parsed.summary === 'string' ? parsed.summary.trim() : '',
-            detections: list.map((d) => ({
-              ...d,
-              frameTimestampSec: mediaKind === 'video' ? frame.timestampSec : 0,
-            })),
-          };
-        } catch (frameErr) {
-          if (mediaKind !== 'video' || validFrames.length === 1) {
-            throw frameErr;
-          }
-          console.warn(
-            `Keyframe #${frameIndex + 1} (${frame.timestampSec}s) failed:`,
-            frameErr instanceof Error ? frameErr.message : 'unknown error'
+
+          const frameResults = await Promise.all(
+            validFrames.map((frame, idx) => analyzeSingleFrame(frame, idx))
           );
-          return { summary: '', detections: [] };
-        }
-      };
 
-      const frameResults = await Promise.all(
-        validFrames.map((frame, idx) => analyzeSingleFrame(frame, idx))
-      );
-
-      const combinedRaw: RawPrediction[] = [];
-      const summaries: string[] = [];
-      for (const r of frameResults) {
-        if (r.summary) summaries.push(r.summary);
-        for (const d of r.detections) {
-          combinedRaw.push(d);
-        }
-      }
-
-      const normalized = normalizeDetections(combinedRaw);
-
-      // Deterministic nearest-neighbor tracking across video keyframes for smooth box interpolation
-      if (mediaKind === 'video' && normalized.predictions.length > 0) {
-        let nextTrackId = 1;
-        const lastSeenByClass = new Map<
-          string,
-          Array<{ id: string; cx: number; cy: number; ts: number }>
-        >();
-        for (const det of normalized.predictions) {
-          const cx = det.bboxX + det.bboxW / 2;
-          const cy = det.bboxY + det.bboxH / 2;
-          const candidates = (lastSeenByClass.get(det.ppeType) || []).filter(
-            (c) => c.ts < det.frameTimestampSec
-          );
-          let bestMatch: { id: string; dist: number } | null = null;
-          for (const c of candidates) {
-            const dist = Math.hypot(cx - c.cx, cy - c.cy);
-            if (dist < 0.16 && (!bestMatch || dist < bestMatch.dist)) {
-              bestMatch = { id: c.id, dist };
+          const combinedRaw: RawPrediction[] = [];
+          const summaries: string[] = [];
+          for (const r of frameResults) {
+            if (r.summary) summaries.push(r.summary);
+            for (const d of r.detections) {
+              combinedRaw.push(d);
             }
           }
-          const trackLabel = bestMatch ? bestMatch.id : `Worker #${nextTrackId++}`;
-          det.subject = trackLabel;
-          const list = lastSeenByClass.get(det.ppeType) || [];
-          const existingIdx = list.findIndex((c) => c.id === trackLabel);
-          if (existingIdx >= 0) {
-            list[existingIdx] = { id: trackLabel, cx, cy, ts: det.frameTimestampSec };
-          } else {
-            list.push({ id: trackLabel, cx, cy, ts: det.frameTimestampSec });
+
+          const normalized = normalizeDetections(combinedRaw);
+
+          // Deterministic nearest-neighbor tracking across video keyframes for smooth box interpolation
+          if (mediaKind === 'video' && normalized.predictions.length > 0) {
+            let nextTrackId = 1;
+            const lastSeenByClass = new Map<
+              string,
+              Array<{ id: string; cx: number; cy: number; ts: number }>
+            >();
+            for (const det of normalized.predictions) {
+              const cx = det.bboxX + det.bboxW / 2;
+              const cy = det.bboxY + det.bboxH / 2;
+              const candidates = (lastSeenByClass.get(det.ppeType) || []).filter(
+                (c) => c.ts < det.frameTimestampSec
+              );
+              let bestMatch: { id: string; dist: number } | null = null;
+              for (const c of candidates) {
+                const dist = Math.hypot(cx - c.cx, cy - c.cy);
+                if (dist < 0.16 && (!bestMatch || dist < bestMatch.dist)) {
+                  bestMatch = { id: c.id, dist };
+                }
+              }
+              const trackLabel = bestMatch ? bestMatch.id : `Worker #${nextTrackId++}`;
+              det.subject = trackLabel;
+              const list = lastSeenByClass.get(det.ppeType) || [];
+              const existingIdx = list.findIndex((c) => c.id === trackLabel);
+              if (existingIdx >= 0) {
+                list[existingIdx] = { id: trackLabel, cx, cy, ts: det.frameTimestampSec };
+              } else {
+                list.push({ id: trackLabel, cx, cy, ts: det.frameTimestampSec });
+              }
+              lastSeenByClass.set(det.ppeType, list);
+            }
           }
-          lastSeenByClass.set(det.ppeType, list);
+
+          const baseSummary = sanitizeSafeVisionText(
+            summaries.find((s) => s.length > 0) ||
+              `PPE inspection complete (${normalized.predictions.length} detections ≥70%).`
+          );
+
+          if (normalized.predictions.length > 0 || !hasYoloUrl) {
+            res.json({
+              summary: baseSummary,
+              engine: 'cloud_vision',
+              ...normalized,
+            });
+            return;
+          }
+
+          geminiEmptyResult = {
+            summary: baseSummary,
+            ...normalized,
+          };
+          console.warn(
+            'Primary cloud vision returned 0 qualified detections (≥70%); attempting fallback inference server.'
+          );
+        } catch (err) {
+          geminiError = err;
+          console.warn(
+            'Primary cloud vision failed; attempting fallback inference server:',
+            err instanceof Error ? err.message : 'unknown error'
+          );
         }
       }
 
-      const baseSummary =
-        summaries.find((s) => s.length > 0) ||
-        `PPE inspection complete (${normalized.predictions.length} detections ≥70%).`;
-      const combinedSummary = yoloFallbackReason
-        ? `${baseSummary} ${yoloFallbackReason}`
-        : baseSummary;
+      // 2. Fallback path: External Safe Vision inference server (YOLO_INFERENCE_URL / YOLO_INFERENCE_API_KEY)
+      if (hasYoloUrl) {
+        const fallbackResult = await runExternalYoloFallback();
+        if (fallbackResult && (fallbackResult.predictions.length > 0 || !geminiEmptyResult)) {
+          res.json({
+            summary: fallbackResult.summary,
+            engine: 'safe_vision_fallback',
+            predictions: fallbackResult.predictions,
+            discardedBelowThreshold: fallbackResult.discardedBelowThreshold,
+          });
+          return;
+        }
+      }
 
-      res.json({
-        summary: combinedSummary,
-        engine: yoloAttempted ? 'cloud_vision_fallback' : 'cloud_vision',
-        ...normalized,
+      if (geminiEmptyResult) {
+        res.json({
+          engine: 'cloud_vision',
+          ...geminiEmptyResult,
+        });
+        return;
+      }
+
+      if (geminiError) {
+        throw geminiError;
+      }
+
+      res.status(503).json({
+        error: 'Both primary cloud vision and fallback Safe Vision inference server are unavailable.',
       });
+      return;
     } catch (error) {
       console.error('Prediction error:', error);
       const msg =

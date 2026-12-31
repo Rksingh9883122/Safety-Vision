@@ -42,7 +42,7 @@ def get_model() -> YOLO:
     return _model
 
 
-app = FastAPI(title="Safety Vision YOLO 26 Inference Server", version="1.1.0")
+app = FastAPI(title="Safe Vision Inference Server", version="1.1.0")
 
 
 class FrameInput(BaseModel):
@@ -54,7 +54,7 @@ class FrameInput(BaseModel):
 class PredictRequest(BaseModel):
     fileName: str = Field(default="uploaded-media", max_length=180)
     mediaKind: Literal["image", "video"] = "image"
-    modelName: str = Field(default="yolo26n", max_length=120)
+    modelName: str = Field(default="safe-vision", max_length=120)
     minConfidence: float = Field(default=0.7, ge=0.05, le=1.0)
     frames: List[FrameInput] = Field(..., min_length=1, max_length=MAX_FRAMES)
 
@@ -339,18 +339,18 @@ def predict(
         )
     elif len(detections) == 0 and below_threshold_count > 0:
         summary = (
-            f"YOLO 26 found {below_threshold_count} PPE detection(s) below the {thresh_pct}% threshold "
+            f"Safe Vision found {below_threshold_count} PPE detection(s) below the {thresh_pct}% threshold "
             f"(highest: {int(round(max_ppe_conf * 100))}%; {person_count} person box(es) seen). "
             f"None qualified ≥{thresh_pct}%."
         )
     elif len(detections) == 0 and unmapped_labels:
         summary = (
-            f"YOLO 26 detected {raw_detection_count} object(s) ({person_count} person box(es); "
+            f"Safe Vision detected {raw_detection_count} object(s) ({person_count} person box(es); "
             f"other labels: {', '.join(unmapped_labels[:6])}) and 0 PPE detections ≥{thresh_pct}%."
         )
     else:
         summary = (
-            f"YOLO 26 inspection complete across {len(req.frames)} frame(s): "
+            f"Safe Vision inspection complete across {len(req.frames)} frame(s): "
             f"{len(detections)} detection(s) ≥{thresh_pct}% ({violations} violation(s))"
             + (f" · {below_threshold_count} below threshold" if below_threshold_count > 0 else "")
             + "."

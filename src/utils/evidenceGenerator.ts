@@ -1,4 +1,5 @@
 import { CCTV_FEED_PRESETS, PpeObservation } from '../types';
+import { maskEngineLabel } from './branding';
 
 function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -33,7 +34,7 @@ function drawDetectionOverlay(
   ctx.fillStyle = '#FFFFFF';
   ctx.font = '600 13px "JetBrains Mono", monospace';
   ctx.fillText(
-    `INTELSENSE SAFETY VISION  |  ${obs.locationName.toUpperCase()}  |  MODEL: ${obs.weightName}`,
+    `INTELSENSE SAFETY VISION  |  ${obs.locationName.toUpperCase()}  |  MODEL: ${maskEngineLabel(obs.weightName)}`,
     16,
     26
   );

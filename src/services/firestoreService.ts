@@ -105,10 +105,10 @@ export async function registerCompanyAdmin(params: {
     consentAcceptedAt: now.toISOString(),
     trialDurationDays: clampedDays,
     trialExpiresAt: expires.toISOString(),
-    maxCameras: 5,
+    maxCameras: 1,
     cameraCount: 0,
     accessStatus: 'active',
-    notes: 'Self-registered free performance evaluation account (5 RTSP streams cap).',
+    notes: 'Self-registered free performance evaluation account (1 RTSP stream demo cap).',
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
@@ -135,7 +135,7 @@ export async function seedCompanyDemoData(
   const weightId = activeWeight?.weightId || 'weight_yolov8_ppe_v4';
   const weightName = activeWeight
     ? `${activeWeight.name} v${activeWeight.version}`
-    : 'YOLOv8x-PPE-Industrial v4.2.0';
+    : 'Safe Vision PPE v4.2.0';
 
   const starterCameras: Omit<CameraStream, 'createdAt' | 'updatedAt'>[] = [
     {
@@ -150,34 +150,6 @@ export async function seedCompanyDemoData(
       activeWeightId: weightId,
       feedImageKey: 'assembly_floor',
       fps: 24,
-      lastCheckedAt: new Date().toISOString(),
-    },
-    {
-      cameraId: makeId('cam'),
-      companyId: company.companyId,
-      ownerUid: company.ownerUid,
-      locationName: 'Location 2 · Steel Welding Bay',
-      rtspUrl: 'rtsp://edge-gw-02.factory.local:554/stream2',
-      streamStatus: 'online',
-      ppeComplianceStatus: 'violation',
-      requiredPpe: ['Hardhat', 'Gloves', 'Safety Goggles', 'High-Vis Vest'],
-      activeWeightId: weightId,
-      feedImageKey: 'welding_bay',
-      fps: 24,
-      lastCheckedAt: new Date().toISOString(),
-    },
-    {
-      cameraId: makeId('cam'),
-      companyId: company.companyId,
-      ownerUid: company.ownerUid,
-      locationName: 'Location 3 · Warehouse Dock 04',
-      rtspUrl: 'rtsp://edge-gw-03.factory.local:554/stream3',
-      streamStatus: 'online',
-      ppeComplianceStatus: 'warning',
-      requiredPpe: ['Hardhat', 'High-Vis Vest', 'Safety Boots'],
-      activeWeightId: weightId,
-      feedImageKey: 'warehouse_dock',
-      fps: 20,
       lastCheckedAt: new Date().toISOString(),
     },
   ];
@@ -226,7 +198,7 @@ export async function seedCompanyDemoData(
 
   const obsBatch = writeBatch(db);
   for (const spec of sampleSpecs) {
-    const cam = starterCameras[spec.camIdx];
+    const cam = starterCameras[0];
     const obsDate = new Date(now - spec.hoursAgo * 3600 * 1000);
     const d = new Date(obsDate);
     d.setMonth(d.getMonth() - spec.monthOffset);
@@ -278,7 +250,9 @@ export async function addCameraStream(params: {
     throw new Error('Your company access is currently suspended or expired. Contact admin@intelsense.org.');
   }
   if (params.company.cameraCount >= params.company.maxCameras) {
-    throw new Error(`Camera limit reached (${params.company.maxCameras} max RTSP streams).`);
+    throw new Error(
+      `In the demo plan, only ${params.company.maxCameras} RTSP stream${params.company.maxCameras === 1 ? ' is' : 's are'} allowed. To add additional streams, please contact admin@intelsense.org.`
+    );
   }
 
   const cameraId = makeId('cam');
@@ -490,10 +464,10 @@ export async function ensureStarterModelWeights(uploaderEmail: string): Promise<
   const starterWeights: ModelWeight[] = [
     {
       weightId: 'weight_yolov8_ppe_v4',
-      name: 'SafetyVision-YOLOv8x-PPE',
+      name: 'Safe Vision PPE',
       version: '4.2.0',
-      framework: 'YOLOv8',
-      fileName: 'safety_vision_yolov8x_ppe_v4.2.pt',
+      framework: 'Safe Vision',
+      fileName: 'safe_vision_ppe_v4.2.pt',
       fileSizeMb: 136.4,
       checksum: 'sha256:9f84c2e18b7a44d0',
       classes: [...PPE_TYPES],

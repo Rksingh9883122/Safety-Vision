@@ -14,6 +14,7 @@ import {
   PpeObservation,
   PpeType,
 } from '../types';
+import { maskEngineLabel } from '../utils/branding';
 import {
   downloadObservationFiveSecondClip,
   downloadObservationSnapshot,
@@ -214,7 +215,7 @@ export const ObservationsTable: React.FC<ObservationsTableProps> = ({
                     </td>
                     {isAdmin && (
                       <td className="py-3 px-4 font-mono text-slate-500 whitespace-nowrap max-w-[160px] truncate">
-                        {obs.weightName}
+                        {maskEngineLabel(obs.weightName)}
                       </td>
                     )}
                     <td className="py-3 px-4 text-right whitespace-nowrap">
@@ -339,7 +340,7 @@ export const ObservationsTable: React.FC<ObservationsTableProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-slate-600">
                 <div className="font-mono tabular-nums">
                   Subject: {activeObs.workerLabel}
-                  {isAdmin ? ` · Model: ${activeObs.weightName}` : ''} · Clip:{' '}
+                  {isAdmin ? ` · Model: ${maskEngineLabel(activeObs.weightName)}` : ''} · Clip:{' '}
                   {activeObs.clipDurationSec}s
                 </div>
                 <div className="flex flex-wrap items-center gap-2">

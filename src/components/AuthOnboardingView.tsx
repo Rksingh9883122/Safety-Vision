@@ -269,7 +269,7 @@ export const AuthOnboardingView: React.FC<AuthOnboardingViewProps> = ({
           required
         />
         <span className="text-xs text-slate-800 leading-relaxed">
-          I am registering voluntarily to evaluate Safety Vision (7-day demo phase, up to 5 RTSP cameras).
+          I am registering voluntarily to evaluate Safety Vision (7-day demo phase, 1 RTSP stream allowed).
         </span>
       </label>
 
@@ -450,7 +450,7 @@ export const AuthOnboardingView: React.FC<AuthOnboardingViewProps> = ({
 
                   <div className="pt-3 border-t border-slate-100 space-y-1.5 text-xs text-slate-500">
                     <p>
-                      Demo phase masked links remain active for 7 days and include 5 RTSP camera streams.
+                      Demo phase masked links remain active for 7 days and allow 1 RTSP stream. For additional streams, contact {INTELSENSE_SUPPORT_EMAIL}.
                     </p>
                     <p className="flex items-center gap-1.5">
                       <Mail className="w-3.5 h-3.5 text-slate-400" />

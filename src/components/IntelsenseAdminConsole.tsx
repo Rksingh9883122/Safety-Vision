@@ -29,6 +29,7 @@ import {
   PpeType,
   WeightFramework,
 } from '../types';
+import { maskEngineLabel } from '../utils/branding';
 import { IntelsenseHologram } from './IntelsenseBrand';
 
 interface IntelsenseAdminConsoleProps {
@@ -93,7 +94,7 @@ export const IntelsenseAdminConsole: React.FC<IntelsenseAdminConsoleProps> = ({
   // Weight upload form state
   const [wName, setWName] = useState('');
   const [wVersion, setWVersion] = useState('4.3.0');
-  const [wFramework, setWFramework] = useState<WeightFramework>('YOLOv8');
+  const [wFramework, setWFramework] = useState<WeightFramework>('Safe Vision');
   const [wFileName, setWFileName] = useState('safety_vision_custom_weights.pt');
   const [wFileSizeMb, setWFileSizeMb] = useState(142.5);
   const [wClasses, setWClasses] = useState<PpeType[]>([...PPE_TYPES]);
@@ -365,7 +366,7 @@ export const IntelsenseAdminConsole: React.FC<IntelsenseAdminConsoleProps> = ({
                         >
                           {weights.map((w) => (
                             <option key={w.weightId} value={w.weightId}>
-                              {w.name} v{w.version} {w.isActive ? '(Active)' : ''}
+                              {maskEngineLabel(w.name)} v{w.version} {w.isActive ? '(Active)' : ''}
                             </option>
                           ))}
                         </select>
@@ -427,10 +428,12 @@ export const IntelsenseAdminConsole: React.FC<IntelsenseAdminConsoleProps> = ({
             <div className="bg-white border border-slate-200 rounded-xl p-5">
               <p className="text-xs text-slate-500">Active Production Model</p>
               <p className="mt-1.5 text-lg font-semibold text-slate-900 truncate">
-                {activeWeight ? activeWeight.name : 'No Active Model'}
+                {activeWeight ? maskEngineLabel(activeWeight.name) : 'No Active Model'}
               </p>
               <p className="mt-1 text-xs font-mono text-[#0B4DD8]">
-                {activeWeight ? `v${activeWeight.version} · ${activeWeight.framework}` : '—'}
+                {activeWeight
+                  ? `v${activeWeight.version} · ${maskEngineLabel(activeWeight.framework)}`
+                  : '—'}
               </p>
             </div>
 
@@ -501,7 +504,7 @@ export const IntelsenseAdminConsole: React.FC<IntelsenseAdminConsoleProps> = ({
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-semibold text-slate-900 truncate">
-                        {w.name} · v{w.version}
+                        {maskEngineLabel(w.name)} · v{w.version}
                       </span>
                       <span
                         className={`text-[11px] font-mono font-semibold ${
@@ -555,13 +558,16 @@ export const IntelsenseAdminConsole: React.FC<IntelsenseAdminConsoleProps> = ({
                     <tr key={w.weightId} className="hover:bg-slate-50/70">
                       <td className="py-3 px-3">
                         <div className="font-semibold text-slate-900">
-                          {w.name} <span className="font-mono text-slate-500">v{w.version}</span>
+                          {maskEngineLabel(w.name)}{' '}
+                          <span className="font-mono text-slate-500">v{w.version}</span>
                         </div>
                         <div className="text-[11px] font-mono text-slate-500">
-                          {w.fileName} · {w.classes.length} PPE classes
+                          {maskEngineLabel(w.fileName)} · {w.classes.length} PPE classes
                         </div>
                       </td>
-                      <td className="py-3 px-3 font-mono text-slate-700">{w.framework}</td>
+                      <td className="py-3 px-3 font-mono text-slate-700">
+                        {maskEngineLabel(w.framework)}
+                      </td>
                       <td className="py-3 px-3 text-right font-mono tabular-nums text-slate-800">
                         {w.mAP50.toFixed(1)}%
                       </td>
@@ -616,7 +622,7 @@ export const IntelsenseAdminConsole: React.FC<IntelsenseAdminConsoleProps> = ({
               Company Admin Access &amp; Free Trial Control
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              Manage 1-week to 1-month free evaluation access, 5-camera RTSP limits, voluntary registration consent, and complete data deletion.
+              Manage 1-week to 1-month free evaluation access, 1-stream demo RTSP limits (expandable on request), voluntary registration consent, and complete data deletion.
             </p>
           </div>
 
@@ -888,7 +894,7 @@ export const IntelsenseAdminConsole: React.FC<IntelsenseAdminConsoleProps> = ({
                     type="text"
                     value={wName}
                     onChange={(e) => setWName(e.target.value)}
-                    placeholder="SafetyVision-YOLOv11-PPE"
+                    placeholder="Safe Vision PPE"
                     className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
                     required
                   />
@@ -910,8 +916,7 @@ export const IntelsenseAdminConsole: React.FC<IntelsenseAdminConsoleProps> = ({
                       onChange={(e) => setWFramework(e.target.value as WeightFramework)}
                       className="flex-1 px-2.5 py-2 text-sm border border-slate-200 rounded-lg bg-white"
                     >
-                      <option value="YOLOv8">YOLOv8</option>
-                      <option value="YOLOv11">YOLOv11</option>
+                      <option value="Safe Vision">Safe Vision</option>
                       <option value="RT-DETR">RT-DETR</option>
                       <option value="ONNX-Runtime">ONNX-Runtime</option>
                       <option value="TensorRT">TensorRT</option>

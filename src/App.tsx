@@ -27,6 +27,7 @@ import { IntelsenseHologram, IntelsenseLogo } from './components/IntelsenseBrand
 import { MediaPredictionPanel } from './components/MediaPredictionPanel';
 import { ObservationsTable } from './components/ObservationsTable';
 import { RtspMonitorGrid } from './components/RtspMonitorGrid';
+import { maskEngineLabel } from './utils/branding';
 import {
   auth,
   clearDriveAccessToken,
@@ -694,8 +695,8 @@ function SafetyVisionWorkspace() {
             const weight =
               weights.find((w) => w.weightId === cam.activeWeightId) || activeWeight;
             return weight
-              ? `${weight.name} v${weight.version}`
-              : 'SafetyVision-YOLOv8x-PPE v4.2.0';
+              ? `${maskEngineLabel(weight.name)} v${weight.version}`
+              : 'Safe Vision PPE v4.2.0';
           })(),
         });
     setObservations((prev) => [obs, ...prev]);
@@ -1308,7 +1309,7 @@ function SafetyVisionWorkspace() {
                       <div>
                         <p className="text-xs text-slate-500">RTSP Camera Streams</p>
                         <p className="mt-0.5 text-lg font-semibold font-mono tabular-nums text-slate-900">
-                          {scopedCameras.length} / {activeCompany?.maxCameras ?? 5}
+                          {scopedCameras.length} / {activeCompany?.maxCameras ?? 1}
                         </p>
                       </div>
                       <p className="text-xs text-slate-500 tabular-nums">
@@ -1324,7 +1325,7 @@ function SafetyVisionWorkspace() {
                         <div className="min-w-0">
                           <p className="text-xs text-slate-500">Active Detection Weights</p>
                           <p className="mt-0.5 text-sm font-semibold text-slate-900 truncate">
-                            {activeWeight ? activeWeight.name : 'YOLOv8x-PPE'}
+                            {activeWeight ? maskEngineLabel(activeWeight.name) : 'Safe Vision PPE'}
                           </p>
                         </div>
                         <p className="text-xs font-mono tabular-nums text-[#0B4DD8]">
@@ -1469,7 +1470,7 @@ function SafetyVisionWorkspace() {
                             Populate Sample Location Streams &amp; PPE Logs
                           </h3>
                           <p className="text-xs text-slate-500 mt-0.5">
-                            Load 3 industrial RTSP camera feeds and 9 bifurcated PPE observations to evaluate analytics immediately.
+                            Load 1 sample RTSP camera feed and 9 bifurcated PPE observations to evaluate analytics immediately.
                           </p>
                         </div>
                         <button

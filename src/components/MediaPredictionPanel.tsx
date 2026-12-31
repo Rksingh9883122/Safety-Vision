@@ -28,6 +28,7 @@ import {
   MediaUploadRecord,
   ModelWeight,
 } from '../types';
+import { maskEngineLabel } from '../utils/branding';
 import { IntelsenseHologram } from './IntelsenseBrand';
 
 interface MediaPredictionPanelProps {
@@ -310,8 +311,8 @@ export const MediaPredictionPanel: React.FC<MediaPredictionPanelProps> = ({
           mediaKind: extracted.mediaKind,
           frames: extracted.frames,
           modelName: activeWeight
-            ? `${activeWeight.name} v${activeWeight.version}`
-            : 'SafetyVision-YOLOv8x-PPE',
+            ? `${maskEngineLabel(activeWeight.name)} v${activeWeight.version}`
+            : 'Safe Vision PPE',
         }),
       });
 
@@ -546,7 +547,9 @@ export const MediaPredictionPanel: React.FC<MediaPredictionPanelProps> = ({
             <div className="flex items-center gap-2.5">
               {isAdmin && (
                 <span className="text-xs font-mono text-[#0B4DD8]">
-                  {activeWeight ? `${activeWeight.name} v${activeWeight.version}` : 'Safety Vision'}
+                  {activeWeight
+                    ? `${maskEngineLabel(activeWeight.name)} v${activeWeight.version}`
+                    : 'Safe Vision'}
                 </span>
               )}
               <IntelsenseHologram size="sm" />
@@ -760,7 +763,7 @@ export const MediaPredictionPanel: React.FC<MediaPredictionPanelProps> = ({
 
           {latestSummary && (
             <p className="text-xs text-slate-700 bg-slate-50 border border-slate-200 rounded-lg p-3">
-              {latestSummary}
+              {maskEngineLabel(latestSummary)}
             </p>
           )}
 
@@ -860,7 +863,7 @@ export const MediaPredictionPanel: React.FC<MediaPredictionPanelProps> = ({
                           <span className="truncate max-w-[220px]">{item.fileName}</span>
                         </div>
                         <p className="text-[11px] text-slate-500 mt-0.5 truncate max-w-[280px]">
-                          {item.summary}
+                          {maskEngineLabel(item.summary)}
                         </p>
                       </td>
                       <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">

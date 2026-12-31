@@ -58,7 +58,7 @@ export type StreamStatus = 'online' | 'offline' | 'paused';
 
 export type PpeComplianceStatus = 'compliant' | 'warning' | 'violation';
 
-export type WeightFramework = 'YOLOv8' | 'YOLOv11' | 'RT-DETR' | 'ONNX-Runtime' | 'TensorRT';
+export type WeightFramework = 'Safe Vision' | 'RT-DETR' | 'ONNX-Runtime' | 'TensorRT';
 
 export type CommunicationCategory =
   | 'trial_extension'

@@ -19,6 +19,7 @@ import {
   PPE_TYPES,
   PpeType,
 } from '../types';
+import { maskEngineLabel } from '../utils/branding';
 import { IntelsenseHologram } from './IntelsenseBrand';
 
 interface RtspMonitorGridProps {
@@ -85,9 +86,10 @@ export const RtspMonitorGrid: React.FC<RtspMonitorGridProps> = ({
   const [errorMsg, setErrorMsg] = useState('');
   const [scanningCamId, setScanningCamId] = useState<string | null>(null);
 
-  const maxCameras = company?.maxCameras ?? 5;
+  const maxCameras = company?.maxCameras ?? 1;
   const currentCount = cameras.length;
   const canAddMore = isAdmin || (company?.accessStatus === 'active' && currentCount < maxCameras);
+  const hitDemoLimit = !isAdmin && company?.accessStatus === 'active' && currentCount >= maxCameras;
 
   const handleTogglePpe = (ppe: PpeType) => {
     setSelectedPpe((prev) =>
@@ -217,6 +219,22 @@ export const RtspMonitorGrid: React.FC<RtspMonitorGridProps> = ({
         </button>
       </div>
 
+      {hitDemoLimit && (
+        <div className="bg-blue-50 border border-blue-200 rounded-xl px-5 py-3.5 text-xs text-[#072B7A] flex flex-wrap items-center justify-between gap-2">
+          <span>
+            In the demo, only <strong>{maxCameras} RTSP stream</strong>
+            {maxCameras === 1 ? ' is' : 's are'} allowed. For additional RTSP streams, please contact{' '}
+            <a
+              href="mailto:admin@intelsense.org"
+              className="font-semibold text-[#0B4DD8] underline hover:text-[#083CB0]"
+            >
+              admin@intelsense.org
+            </a>
+            .
+          </span>
+        </div>
+      )}
+
       {/* Camera Grid */}
       {cameras.length === 0 ? (
         <div className="bg-white border border-slate-200 rounded-xl p-10 text-center">
@@ -225,7 +243,14 @@ export const RtspMonitorGrid: React.FC<RtspMonitorGridProps> = ({
             No RTSP Camera Streams Connected
           </h3>
           <p className="mt-1 text-sm text-slate-500 max-w-md mx-auto">
-            Add up to {maxCameras} workplace RTSP streams with zone and location details to monitor live PPE compliance.
+            Add up to {maxCameras} workplace RTSP stream{maxCameras === 1 ? '' : 's'} with zone and location details to monitor live PPE compliance. In the demo, 1 stream is allowed — contact{' '}
+            <a
+              href="mailto:admin@intelsense.org"
+              className="text-[#0B4DD8] font-medium hover:underline"
+            >
+              admin@intelsense.org
+            </a>{' '}
+            for additional streams.
           </p>
           <button
             type="button"
@@ -307,7 +332,9 @@ export const RtspMonitorGrid: React.FC<RtspMonitorGridProps> = ({
                     </span>
                     {isAdmin && (
                       <span className="bg-slate-950/75 px-2 py-1 rounded truncate max-w-[50%]">
-                        {weight ? `${weight.name} v${weight.version}` : 'YOLOv8x-PPE'}
+                        {weight
+                          ? `${maskEngineLabel(weight.name)} v${weight.version}`
+                          : 'Safe Vision PPE'}
                       </span>
                     )}
                   </div>

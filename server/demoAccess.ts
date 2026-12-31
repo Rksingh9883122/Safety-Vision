@@ -38,7 +38,7 @@ function getFirebaseApiKey(): string {
 
 const DEMO_DURATION_DAYS = 7;
 const DEMO_DURATION_MS = DEMO_DURATION_DAYS * 24 * 60 * 60 * 1000;
-const MAX_DEMO_CAMERAS = 5;
+const MAX_DEMO_CAMERAS = 1;
 const MAX_OBS_PER_WORKSPACE = 500;
 const MAX_UPLOADS_PER_WORKSPACE = 100;
 const MAX_COMMS_PER_WORKSPACE = 200;
@@ -56,7 +56,7 @@ const ALLOWED_PPE: PpeType[] = [
 ];
 
 const DEFAULT_WEIGHT_ID = 'weight_yolov8_ppe_v4';
-const DEFAULT_WEIGHT_NAME = 'SafetyVision-YOLOv8x-PPE v4.2.0';
+const DEFAULT_WEIGHT_NAME = 'Safe Vision PPE v4.2.0';
 
 interface StoredDemoWorkspace {
   tokenHash: string;
@@ -161,40 +161,6 @@ function buildStarterWorkspaceData(company: Company): {
       lastCheckedAt: createdAt,
       createdAt,
     },
-    {
-      cameraId: `cam_${company.companyId}_2`,
-      companyId: company.companyId,
-      ownerUid: company.ownerUid,
-      workplace: company.companyName,
-      zone: 'Zone B · Steel Welding Bay',
-      locationName: 'Location 2 · Steel Welding Bay',
-      rtspUrl: 'rtsp://edge-gw-02.factory.local:554/cam/welding-bay',
-      streamStatus: 'online',
-      ppeComplianceStatus: 'violation',
-      requiredPpe: ['Hardhat', 'Safety Goggles', 'Gloves', 'Respirator'],
-      feedImageKey: 'welding_bay',
-      activeWeightId: DEFAULT_WEIGHT_ID,
-      fps: 22,
-      lastCheckedAt: createdAt,
-      createdAt,
-    },
-    {
-      cameraId: `cam_${company.companyId}_3`,
-      companyId: company.companyId,
-      ownerUid: company.ownerUid,
-      workplace: company.companyName,
-      zone: 'Zone C · Warehouse Dock 4',
-      locationName: 'Location 3 · Warehouse Dock 4',
-      rtspUrl: 'rtsp://edge-gw-03.factory.local:554/cam/dock-04',
-      streamStatus: 'online',
-      ppeComplianceStatus: 'warning',
-      requiredPpe: ['Hardhat', 'High-Vis Vest', 'Safety Boots'],
-      feedImageKey: 'warehouse_dock',
-      activeWeightId: DEFAULT_WEIGHT_ID,
-      fps: 20,
-      lastCheckedAt: createdAt,
-      createdAt,
-    },
   ];
 
   const seeds: Array<{
@@ -207,15 +173,15 @@ function buildStarterWorkspaceData(company: Company): {
   }> = [
     { camIdx: 0, ppeType: 'Hardhat', status: 'compliant', confidence: 0.96, workerLabel: 'Operator #14', hoursAgo: 1 },
     { camIdx: 0, ppeType: 'High-Vis Vest', status: 'compliant', confidence: 0.94, workerLabel: 'Operator #14', hoursAgo: 3 },
-    { camIdx: 1, ppeType: 'Safety Goggles', status: 'violation', confidence: 0.91, workerLabel: 'Welder #07', hoursAgo: 4 },
-    { camIdx: 1, ppeType: 'Gloves', status: 'violation', confidence: 0.88, workerLabel: 'Welder #09', hoursAgo: 14 },
-    { camIdx: 2, ppeType: 'Safety Boots', status: 'compliant', confidence: 0.86, workerLabel: 'Forklift Crew #03', hoursAgo: 26 },
-    { camIdx: 2, ppeType: 'Hardhat', status: 'violation', confidence: 0.89, workerLabel: 'Loader #11', hoursAgo: 40 },
+    { camIdx: 0, ppeType: 'Safety Goggles', status: 'violation', confidence: 0.91, workerLabel: 'Welder #07', hoursAgo: 4 },
+    { camIdx: 0, ppeType: 'Gloves', status: 'violation', confidence: 0.88, workerLabel: 'Welder #09', hoursAgo: 14 },
+    { camIdx: 0, ppeType: 'Safety Boots', status: 'compliant', confidence: 0.86, workerLabel: 'Forklift Crew #03', hoursAgo: 26 },
+    { camIdx: 0, ppeType: 'Hardhat', status: 'violation', confidence: 0.89, workerLabel: 'Loader #11', hoursAgo: 40 },
     { camIdx: 0, ppeType: 'Safety Goggles', status: 'compliant', confidence: 0.93, workerLabel: 'Inspector #02', hoursAgo: 72 },
   ];
 
   const observations: PpeObservation[] = seeds.map((s, idx) => {
-    const cam = cameras[s.camIdx];
+    const cam = cameras[s.camIdx] || cameras[0];
     const observedDate = new Date(now - s.hoursAgo * 3600 * 1000);
     const observedAt = observedDate.toISOString();
     return {
@@ -593,7 +559,7 @@ export function createDemoAccessRouter(vaultDir: string): express.Router {
         trialDurationDays: DEMO_DURATION_DAYS,
         trialExpiresAt: expiresAt,
         maxCameras: MAX_DEMO_CAMERAS,
-        cameraCount: 3,
+        cameraCount: 1,
         accessStatus: 'active',
         voluntaryConsent: true,
         consentAcceptedAt: createdAt,
@@ -727,7 +693,7 @@ export function createDemoAccessRouter(vaultDir: string): express.Router {
         return {
           status: 400,
           body: {
-            error: `Maximum of ${ws.company.maxCameras} RTSP streams allowed during demo.`,
+            error: `In the demo plan, only ${ws.company.maxCameras} RTSP stream${ws.company.maxCameras === 1 ? ' is' : 's are'} allowed. To add additional streams, please contact admin@intelsense.org.`,
           },
         };
       }
