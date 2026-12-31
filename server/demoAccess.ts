@@ -260,7 +260,7 @@ async function dispatchDemoAccessEmail(params: {
     '',
     'Welcome to Safety Vision by Intelsense Solutions.',
     '',
-    'Use the personal masked link below to log in directly to the Safety Vision application:',
+    'Use the personal access link below to log in directly to the Safety Vision application:',
     params.maskedLink,
     '',
     'Important Access Notice:',
@@ -287,7 +287,7 @@ async function dispatchDemoAccessEmail(params: {
       </div>
       <p style="font-size: 14px; line-height: 1.6;">Hello <strong>${safeCompany}</strong>,</p>
       <p style="font-size: 14px; line-height: 1.6;">
-        Your Safety Vision demo workspace is ready. Use your personal masked direct-login link below to access the application immediately:
+        Your Safety Vision demo workspace is ready. Use your personal direct access link below to open the application immediately:
       </p>
       <p style="margin: 20px 0;">
         <a href="${safeLink}" style="display: inline-block; background: #0B4DD8; color: #ffffff; text-decoration: none; font-weight: 600; font-size: 14px; padding: 12px 20px; border-radius: 8px;">
@@ -563,7 +563,7 @@ export function createDemoAccessRouter(vaultDir: string): express.Router {
         accessStatus: 'active',
         voluntaryConsent: true,
         consentAcceptedAt: createdAt,
-        notes: '7-day demo direct masked link registration',
+        notes: '7-day demo direct access link registration',
         createdAt,
       };
 

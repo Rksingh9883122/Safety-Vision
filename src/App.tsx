@@ -13,6 +13,7 @@ import {
   Mail,
   Menu,
   Upload,
+  Users,
   X,
 } from 'lucide-react';
 import { AnalyticsCharts } from './components/AnalyticsCharts';
@@ -121,6 +122,7 @@ function SafetyVisionWorkspace() {
   const [mediaUploads, setMediaUploads] = useState<MediaUploadRecord[]>([]);
 
   const [activeSection, setActiveSection] = useState<ActiveSection>('overview');
+  const [adminSubTab, setAdminSubTab] = useState<'weights' | 'streams' | 'companies' | 'comms'>('companies');
   const [dashboardTimeframe, setDashboardTimeframe] = useState<TimeframeRange>('year');
   const [forceAdminView, setForceAdminView] = useState(false);
   const [inspectedCompanyId, setInspectedCompanyId] = useState<string | null>(null);
@@ -397,7 +399,7 @@ function SafetyVisionWorkspace() {
     setMediaUploads(ws.mediaUploads);
     setCommunications(ws.communications);
     setActiveSection('overview');
-    showToast('Signed in via your 7-day masked direct access link.');
+    showToast('Signed in via your 7-day direct access link.');
   };
 
   const activeWeight = useMemo(
@@ -933,7 +935,7 @@ function SafetyVisionWorkspace() {
       <div className="min-h-screen bg-slate-50 flex items-center justify-center">
         <p className="text-sm font-medium text-slate-500">
           {demoVerifying
-            ? 'Verifying 7-day masked access link...'
+            ? 'Verifying 7-day access link...'
             : 'Initializing Safety Vision...'}
         </p>
       </div>
@@ -1013,26 +1015,74 @@ function SafetyVisionWorkspace() {
               const Icon = item.icon;
               const isActive = activeSection === item.id;
               return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => {
-                    if (item.id === 'admin') {
-                      setInspectedCompanyId(null);
-                      window.history.replaceState(null, '', '/');
-                    }
-                    setActiveSection(item.id);
-                    setMobileMenuOpen(false);
-                  }}
-                  className={`w-full flex items-center gap-3 px-3.5 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap ${
-                    isActive
-                      ? 'bg-[#0B4DD8] text-white shadow-xs'
-                      : 'text-blue-100/85 hover:bg-white/10 hover:text-white'
-                  }`}
-                >
-                  <Icon className="w-4 h-4 shrink-0" />
-                  <span>{item.label}</span>
-                </button>
+                <div key={item.id}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (item.id === 'admin') {
+                        setInspectedCompanyId(null);
+                        window.history.replaceState(null, '', '/');
+                      }
+                      setActiveSection(item.id);
+                      setMobileMenuOpen(false);
+                    }}
+                    className={`w-full flex items-center gap-3 px-3.5 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap ${
+                      isActive
+                        ? 'bg-[#0B4DD8] text-white shadow-xs'
+                        : 'text-blue-100/85 hover:bg-white/10 hover:text-white'
+                    }`}
+                  >
+                    <Icon className="w-4 h-4 shrink-0" />
+                    <span>{item.label}</span>
+                  </button>
+
+                  {item.id === 'admin' && isIntelsenseAdmin && (
+                    <div className="mt-1 ml-4 pl-3 border-l border-white/15 space-y-0.5">
+                      {(
+                        [
+                          { id: 'companies', label: 'Company Admins', icon: Users, count: allCompanies.length },
+                          { id: 'weights', label: 'Model Weights', icon: Cpu, count: weights.length },
+                          { id: 'streams', label: 'Stream PPE', icon: Camera, count: cameras.length },
+                          {
+                            id: 'comms',
+                            label: 'Inbox',
+                            icon: Mail,
+                            count: communications.filter((c) => c.status !== 'resolved').length,
+                          },
+                        ] as const
+                      ).map((sub) => {
+                        const SubIcon = sub.icon;
+                        const subActive = activeSection === 'admin' && adminSubTab === sub.id;
+                        return (
+                          <button
+                            key={sub.id}
+                            type="button"
+                            onClick={() => {
+                              setInspectedCompanyId(null);
+                              window.history.replaceState(null, '', '/');
+                              setActiveSection('admin');
+                              setAdminSubTab(sub.id);
+                              setMobileMenuOpen(false);
+                            }}
+                            className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                              subActive
+                                ? 'bg-white/15 text-white'
+                                : 'text-blue-200/85 hover:bg-white/10 hover:text-white'
+                            }`}
+                          >
+                            <span className="inline-flex items-center gap-2 min-w-0 truncate">
+                              <SubIcon className="w-3.5 h-3.5 shrink-0" />
+                              <span className="truncate">{sub.label}</span>
+                            </span>
+                            <span className="text-[10px] font-mono tabular-nums text-blue-200/80">
+                              {sub.count}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
               );
             })}
           </nav>
@@ -1061,7 +1111,7 @@ function SafetyVisionWorkspace() {
                 navigator.clipboard
                   .writeText(demoMaskedLink)
                   .then(() =>
-                    showToast('Copied your 7-day masked direct access link.')
+                    showToast('Copied your 7-day direct access link.')
                   )
                   .catch(() => {});
               }}
@@ -1604,6 +1654,8 @@ function SafetyVisionWorkspace() {
                   companies={allCompanies}
                   cameras={cameras}
                   communications={communications}
+                  activeSubTab={adminSubTab}
+                  onSubTabChange={setAdminSubTab}
                   onAddWeight={handleAddWeight}
                   onActivateWeight={handleActivateWeight}
                   onDeleteWeight={handleDeleteWeight}

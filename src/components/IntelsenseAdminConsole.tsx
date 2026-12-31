@@ -70,6 +70,8 @@ interface IntelsenseAdminConsoleProps {
     adminReply: string
   ) => Promise<void>;
   onInspectCompany?: (company: Company) => void;
+  activeSubTab?: 'weights' | 'streams' | 'companies' | 'comms';
+  onSubTabChange?: (tab: 'weights' | 'streams' | 'companies' | 'comms') => void;
 }
 
 export const IntelsenseAdminConsole: React.FC<IntelsenseAdminConsoleProps> = ({
@@ -86,8 +88,15 @@ export const IntelsenseAdminConsole: React.FC<IntelsenseAdminConsoleProps> = ({
   onUpdateCameraConfig,
   onReplyCommunication,
   onInspectCompany,
+  activeSubTab,
+  onSubTabChange,
 }) => {
-  const [subTab, setSubTab] = useState<'weights' | 'streams' | 'companies' | 'comms'>('weights');
+  const [internalSubTab, setInternalSubTab] = useState<'weights' | 'streams' | 'companies' | 'comms'>('companies');
+  const subTab = activeSubTab ?? internalSubTab;
+  const setSubTab = (tab: 'weights' | 'streams' | 'companies' | 'comms') => {
+    setInternalSubTab(tab);
+    onSubTabChange?.(tab);
+  };
   const [showUploadModal, setShowUploadModal] = useState(false);
   const [savingStreamId, setSavingStreamId] = useState<string | null>(null);
 

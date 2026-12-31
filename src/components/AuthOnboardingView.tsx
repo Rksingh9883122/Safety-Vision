@@ -137,7 +137,7 @@ export const AuthOnboardingView: React.FC<AuthOnboardingViewProps> = ({
             <CheckCircle2 className="w-4 h-4 shrink-0" />
             {access.emailSent
               ? `Direct Access Link Emailed to ${access.company.companyEmail}`
-              : '7-Day Masked Direct Access Link Ready'}
+              : '7-Day Direct Access Link Ready'}
           </div>
           <p
             className={`text-xs leading-relaxed ${
@@ -254,7 +254,7 @@ export const AuthOnboardingView: React.FC<AuthOnboardingViewProps> = ({
         <Clock className="w-4 h-4 text-[#0B4DD8] mt-0.5 shrink-0" />
         <p className="leading-relaxed">
           <strong className="text-[#072B7A]">7-Day Demo Access Link:</strong> After registration,
-          you receive a personal masked link by email to log in directly without a separate
+          you receive a personal access link by email to log in directly without a separate
           sign-in. Use the same link anytime—it stays active for <strong>7 days</strong> during
           the demo phase.
         </p>
@@ -399,7 +399,7 @@ export const AuthOnboardingView: React.FC<AuthOnboardingViewProps> = ({
                     </h2>
                     <p className="text-xs text-slate-500 mt-1">
                       Intelsense Admins sign in with Google below. Registered demo companies
-                      can open the personal masked link sent to their email to log in directly.
+                      can open the personal access link sent to their email to log in directly.
                     </p>
                   </div>
 
@@ -450,7 +450,7 @@ export const AuthOnboardingView: React.FC<AuthOnboardingViewProps> = ({
 
                   <div className="pt-3 border-t border-slate-100 space-y-1.5 text-xs text-slate-500">
                     <p>
-                      Demo phase masked links remain active for 7 days and allow 1 RTSP stream. For additional streams, contact {INTELSENSE_SUPPORT_EMAIL}.
+                      Demo access links remain active for 7 days and allow 1 RTSP stream. For additional streams, contact {INTELSENSE_SUPPORT_EMAIL}.
                     </p>
                     <p className="flex items-center gap-1.5">
                       <Mail className="w-3.5 h-3.5 text-slate-400" />
@@ -473,7 +473,7 @@ export const AuthOnboardingView: React.FC<AuthOnboardingViewProps> = ({
                       Register for 7-Day Free Demo
                     </h2>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      Enter your basic company details to receive your direct masked login link.
+                      Enter your basic company details to receive your direct access link.
                     </p>
                   </div>
                   {renderRegistrationForm()}
