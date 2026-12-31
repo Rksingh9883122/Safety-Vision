@@ -790,16 +790,22 @@ async function createServer() {
                     },
                     {
                       type: 'text',
-                      text: `Detect up to 10 clearly visible PPE items on real human workers in this ${
+                      text: `Inspect EVERY clearly visible real human worker in this ${
                         mediaKind === 'video'
                           ? `video frame #${frameIndex + 1} (${frame.timestampSec}s) from ${fileName || 'video'}`
                           : `workplace image (${fileName || 'image'})`
-                      }.
-Classes: Hardhat, High-Vis Vest, Safety Goggles, Gloves, Safety Boots, Respirator.
+                      } across ALL 6 PPE classes (up to 20 items total).
+Classes & exact body zone to box:
+- Hardhat (head): compliant if wearing safety helmet; violation if bare head / cap / cloth without helmet.
+- High-Vis Vest (torso): compliant if wearing reflective/hi-vis vest; violation if wearing plain shirt/tunic/jacket with no hi-vis vest.
+- Safety Goggles (eyes): compliant if wearing protective eyewear; violation only if worker's eyes are clearly visible and unprotected.
+- Gloves (hands): compliant if wearing work gloves; violation only if worker's bare hands are clearly visible handling tools/materials.
+- Safety Boots (feet): compliant if wearing safety boots; violation only if feet are clearly visible wearing sandals/open shoes/regular footwear.
+- Respirator (mouth/nose): compliant if wearing mask/respirator; violation only if face is clearly visible unprotected in dusty/fume work.
 Rules:
-1. Return tight box_2d: [ymin, xmin, ymax, xmax] integers 0..1000 strictly around the actual PPE item (e.g., helmet on head, vest on torso).
-2. Skip anything uncertain or not on a real person. Never hallucinate boxes on rebar, poles, tools, or ground.
-3. Mark status "violation" only when a worker is visibly missing required PPE (e.g., bare head without hardhat); otherwise "compliant".
+1. Evaluate ALL visible body parts for every worker—do NOT stop after Hardhat. If a worker's torso is clearly visible without a hi-vis vest, also emit High-Vis Vest (violation), and similarly for other visible classes.
+2. Return tight box_2d: [ymin, xmin, ymax, xmax] integers 0..1000 strictly around that specific body zone (head, torso, eyes, hands, feet, or face)—not the entire background.
+3. Skip any body zone that is hidden, occluded, blurred, or too tiny/distant to judge reliably. Never box rebar, poles, vehicles, trees, scaffolding, tools, or ground.
 4. Confidence must honestly reflect visual clarity (0.0 to 1.0). Keep notes under 10 words.
 Active model context: ${sanitizeSafeVisionText(String(modelName || 'Safe Vision PPE'))}.`,
                     },

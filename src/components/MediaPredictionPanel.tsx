@@ -590,14 +590,15 @@ export const MediaPredictionPanel: React.FC<MediaPredictionPanelProps> = ({
                           : pred.ppeType === 'Safety Boots'
                             ? 'Boots'
                             : pred.ppeType;
+                    const displayLabel = isViolation ? `No ${shortLabel}` : shortLabel;
                     const alignRight = pred.bboxX > 0.65;
                     const placeBelow = pred.bboxY < 0.08;
                     const nearbyEarlier = activeOverlayPredictions
                       .slice(0, idx)
                       .filter(
                         (other) =>
-                          Math.abs(other.bboxX - pred.bboxX) < 0.2 &&
-                          Math.abs(other.bboxY - pred.bboxY) < 0.06
+                          Math.abs(other.bboxX - pred.bboxX) < 0.28 &&
+                          Math.abs(other.bboxY - pred.bboxY) < 0.09
                       ).length;
                     return (
                       <div
@@ -613,7 +614,7 @@ export const MediaPredictionPanel: React.FC<MediaPredictionPanelProps> = ({
                         }}
                       >
                         <span
-                          className={`absolute ${alignRight ? 'right-0' : 'left-0'} ${
+                          className={`absolute z-10 ${alignRight ? 'right-0' : 'left-0'} ${
                             placeBelow ? 'top-full mt-0.5' : 'bottom-full mb-0.5'
                           } px-1 py-px text-[10px] leading-tight font-mono font-semibold text-white whitespace-nowrap rounded-xs shadow-xs ${
                             isViolation ? 'bg-red-600/95' : 'bg-[#0E7A20]/95'
@@ -621,12 +622,12 @@ export const MediaPredictionPanel: React.FC<MediaPredictionPanelProps> = ({
                           style={
                             nearbyEarlier > 0
                               ? {
-                                  transform: `translateY(${placeBelow ? nearbyEarlier * 16 : -nearbyEarlier * 16}px)`,
+                                  transform: `translateY(${placeBelow ? nearbyEarlier * 18 : -nearbyEarlier * 18}px)`,
                                 }
                               : undefined
                           }
                         >
-                          {shortLabel} {Math.round(pred.confidence * 100)}%
+                          {displayLabel} {Math.round(pred.confidence * 100)}%
                         </span>
                       </div>
                     );
@@ -650,14 +651,15 @@ export const MediaPredictionPanel: React.FC<MediaPredictionPanelProps> = ({
                           : pred.ppeType === 'Safety Boots'
                             ? 'Boots'
                             : pred.ppeType;
+                    const displayLabel = isViolation ? `No ${shortLabel}` : shortLabel;
                     const alignRight = pred.bboxX > 0.65;
                     const placeBelow = pred.bboxY < 0.08;
                     const nearbyEarlier = activeOverlayPredictions
                       .slice(0, idx)
                       .filter(
                         (other) =>
-                          Math.abs(other.bboxX - pred.bboxX) < 0.2 &&
-                          Math.abs(other.bboxY - pred.bboxY) < 0.06
+                          Math.abs(other.bboxX - pred.bboxX) < 0.28 &&
+                          Math.abs(other.bboxY - pred.bboxY) < 0.09
                       ).length;
                     return (
                       <div
@@ -673,7 +675,7 @@ export const MediaPredictionPanel: React.FC<MediaPredictionPanelProps> = ({
                         }}
                       >
                         <span
-                          className={`absolute ${alignRight ? 'right-0' : 'left-0'} ${
+                          className={`absolute z-10 ${alignRight ? 'right-0' : 'left-0'} ${
                             placeBelow ? 'top-full mt-0.5' : 'bottom-full mb-0.5'
                           } px-1 py-px text-[10px] leading-tight font-mono font-semibold text-white whitespace-nowrap rounded-xs shadow-xs ${
                             isViolation ? 'bg-red-600/95' : 'bg-[#0E7A20]/95'
@@ -681,12 +683,12 @@ export const MediaPredictionPanel: React.FC<MediaPredictionPanelProps> = ({
                           style={
                             nearbyEarlier > 0
                               ? {
-                                  transform: `translateY(${placeBelow ? nearbyEarlier * 16 : -nearbyEarlier * 16}px)`,
+                                  transform: `translateY(${placeBelow ? nearbyEarlier * 18 : -nearbyEarlier * 18}px)`,
                                 }
                               : undefined
                           }
                         >
-                          {shortLabel} {Math.round(pred.confidence * 100)}%
+                          {displayLabel} {Math.round(pred.confidence * 100)}%
                         </span>
                       </div>
                     );
