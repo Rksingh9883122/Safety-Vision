@@ -690,8 +690,50 @@ export const IntelsenseAdminConsole: React.FC<IntelsenseAdminConsoleProps> = ({
                             Exp {new Date(c.trialExpiresAt).toLocaleDateString()}
                           </div>
                         </td>
-                        <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-800">
-                          {c.cameraCount} / {c.maxCameras}
+                        <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-800 whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={isBusy || c.maxCameras <= 1}
+                              onClick={async () => {
+                                setSavingCompanyId(c.companyId);
+                                try {
+                                  await onUpdateCompany(c.companyId, {
+                                    maxCameras: Math.max(1, c.maxCameras - 1),
+                                  });
+                                } finally {
+                                  setSavingCompanyId(null);
+                                }
+                              }}
+                              className="w-5 h-5 inline-flex items-center justify-center rounded border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed"
+                              title="Decrease RTSP stream quota"
+                              aria-label="Decrease RTSP stream quota"
+                            >
+                              −
+                            </button>
+                            <span className="min-w-[38px] text-center">
+                              {c.cameraCount} / {c.maxCameras}
+                            </span>
+                            <button
+                              type="button"
+                              disabled={isBusy || c.maxCameras >= 50}
+                              onClick={async () => {
+                                setSavingCompanyId(c.companyId);
+                                try {
+                                  await onUpdateCompany(c.companyId, {
+                                    maxCameras: Math.min(50, c.maxCameras + 1),
+                                  });
+                                } finally {
+                                  setSavingCompanyId(null);
+                                }
+                              }}
+                              className="w-5 h-5 inline-flex items-center justify-center rounded border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed"
+                              title="Increase RTSP stream quota"
+                              aria-label="Increase RTSP stream quota"
+                            >
+                              +
+                            </button>
+                          </div>
                         </td>
                         <td className="py-3 px-4">
                           <span

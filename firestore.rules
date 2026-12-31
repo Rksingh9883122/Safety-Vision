@@ -104,7 +104,7 @@ service cloud.firestore {
         && isValidId(data.ownerUid)
         && (!('workplace' in data) || (data.workplace is string && data.workplace.size() >= 1 && data.workplace.size() <= 120))
         && (!('zone' in data) || (data.zone is string && data.zone.size() >= 1 && data.zone.size() <= 120))
-        && data.locationName is string && data.locationName.size() >= 2 && data.locationName.size() <= 120
+        && data.locationName is string && data.locationName.size() >= 1 && data.locationName.size() <= 120
         && data.rtspUrl is string && data.rtspUrl.size() >= 10 && data.rtspUrl.size() <= 300 && data.rtspUrl.matches('^rtsps?://.+')
         && data.streamStatus in ['online', 'offline', 'paused']
         && data.ppeComplianceStatus in ['compliant', 'warning', 'violation']
@@ -169,7 +169,7 @@ service cloud.firestore {
         && isValidId(data.weightId)
         && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
         && data.version is string && data.version.size() >= 1 && data.version.size() <= 40
-        && data.framework in ['YOLOv8', 'YOLOv11', 'RT-DETR', 'ONNX-Runtime', 'TensorRT']
+        && data.framework in ['Safe Vision', 'YOLOv8', 'YOLOv11', 'RT-DETR', 'ONNX-Runtime', 'TensorRT']
         && data.fileName is string && data.fileName.size() >= 3 && data.fileName.size() <= 160
         && data.fileSizeMb is number && data.fileSizeMb > 0 && data.fileSizeMb <= 5000
         && data.checksum is string && data.checksum.size() <= 80
@@ -272,7 +272,7 @@ service cloud.firestore {
           isAdmin() || (
             incoming().ownerUid == request.auth.uid
             && incoming().voluntaryConsent == true
-            && incoming().maxCameras <= 5
+            && incoming().maxCameras <= 1
             && incoming().cameraCount == 0
             && incoming().accessStatus == 'active'
           )

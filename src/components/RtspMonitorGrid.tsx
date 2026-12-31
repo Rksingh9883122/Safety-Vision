@@ -170,7 +170,12 @@ export const RtspMonitorGrid: React.FC<RtspMonitorGridProps> = ({
       setLocationName('');
       setShowAddModal(false);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to add RTSP camera stream.');
+      const raw = err instanceof Error ? err.message : 'Unable to add RTSP camera stream.';
+      setErrorMsg(
+        raw.startsWith('{')
+          ? 'Permission denied while saving this RTSP stream. Verify your account access and field values, then try again.'
+          : raw
+      );
     } finally {
       setSubmitting(false);
     }

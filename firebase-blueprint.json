@@ -14,7 +14,7 @@
     },
     "Company": {
       "title": "Company",
-      "description": "Registered Company Admin account with voluntary evaluation consent, trial window (1 week to 1 month), and RTSP camera quota (max 5 free).",
+      "description": "Registered Company Admin account with voluntary evaluation consent, trial window (1 week to 1 month), and RTSP camera quota (1 free demo stream).",
       "type": "object",
       "properties": {
         "companyId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -66,7 +66,7 @@
         "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "workplace": { "type": "string", "minLength": 1, "maxLength": 120 },
         "zone": { "type": "string", "minLength": 1, "maxLength": 120 },
-        "locationName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "locationName": { "type": "string", "minLength": 1, "maxLength": 120 },
         "rtspUrl": { "type": "string", "minLength": 10, "maxLength": 300, "pattern": "^rtsps?://.+" },
         "streamStatus": { "type": "string", "enum": ["online", "offline", "paused"] },
         "ppeComplianceStatus": { "type": "string", "enum": ["compliant", "warning", "violation"] },
@@ -158,7 +158,7 @@
         "weightId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "name": { "type": "string", "minLength": 2, "maxLength": 120 },
         "version": { "type": "string", "minLength": 1, "maxLength": 40 },
-        "framework": { "type": "string", "enum": ["YOLOv8", "YOLOv11", "RT-DETR", "ONNX-Runtime", "TensorRT"] },
+        "framework": { "type": "string", "enum": ["Safe Vision", "YOLOv8", "YOLOv11", "RT-DETR", "ONNX-Runtime", "TensorRT"] },
         "fileName": { "type": "string", "minLength": 3, "maxLength": 160 },
         "fileSizeMb": { "type": "number" },
         "checksum": { "type": "string", "maxLength": 80 },
